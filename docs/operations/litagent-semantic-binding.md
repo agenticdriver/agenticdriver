@@ -90,3 +90,5 @@ semantic quality. After the user selects a model and authorizes disposable publi
 text embedding, perform genuine paraphrase-retrieval acceptance plus actual
 protocol/grant checks before claiming deployment. Private-library indexing,
 downloads and paid calls remain outside the current scope.
+
+The [disposable public-text acceptance](../validation/litagent-public-embedding-2026-11-15.md) passed after the user selected the cached local candidate for that test only. This does not activate the proposed production binding or authorize private indexing.
