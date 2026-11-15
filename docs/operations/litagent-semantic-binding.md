@@ -28,7 +28,7 @@ binding. Saved connection IDs and usage host IDs are not authenticated binding
 identities. The proposed corpus/version are fixed deployment inputs; a descriptor
 or artifact-root change requires a new app binding generation.
 
-The [composition example](../../examples/retrieval/host-composition.ts) requires an
+The [approved composition helper](approved-retrieval-destination.md) requires an
 explicitly approved real `EmbeddingAdapter`; it selects no model or credentials.
 It creates retirement-enabled format-2 SQLite storage and the SDK RetrievalService.
 Use a new private state file, never migrate a live format-1 file implicitly.

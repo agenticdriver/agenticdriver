@@ -627,3 +627,15 @@ export type {
 
 export type { EmbeddingUsageOptions } from "./embedding-usage.js";
 export { unixRetrievalAuthorizer } from "./retrieval-bridge.js";
+export {
+  ApprovedRetrievalDestinationSchema,
+  ConfiguredRetrievalDestinationSchema,
+  RetrievalDestinationConfigSchema,
+  retrievalDestinationDigest,
+  verifyConfiguredRetrievalDestination,
+  readConfiguredRetrievalDestination,
+  prepareApprovedRetrievalDestination,
+  type ApprovedRetrievalDestination,
+  type ConfiguredRetrievalDestination,
+  type RetrievalDestinationConfig,
+} from "./retrieval-destination.js";
