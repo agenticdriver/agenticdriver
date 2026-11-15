@@ -626,3 +626,4 @@ export type {
 } from "./embeddings.js";
 
 export type { EmbeddingUsageOptions } from "./embedding-usage.js";
+export { unixRetrievalAuthorizer } from "./retrieval-bridge.js";
