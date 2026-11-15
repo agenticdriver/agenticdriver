@@ -639,3 +639,4 @@ export {
   type ConfiguredRetrievalDestination,
   type RetrievalDestinationConfig,
 } from "./retrieval-destination.js";
+export { AccessPolicySchema } from "./authorization.js";

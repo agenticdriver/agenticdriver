@@ -25,7 +25,9 @@ Receipt files use the same provenance rules. This is a same-principal boundary,
 not protection from hostile processes running as the owner or a system administrator.
 
 `configSha256` hashes the parsed strict RetrievalDestinationConfigSchema;
-`authPolicySha256` hashes normalized SDK `accessPolicy(...)`, including defaults.
+`authPolicySha256` hashes normalized SDK `AccessPolicySchema.parse(policy)`, including defaults. The shared
+policy schema is exported from the retrieval entry point so apps need not copy
+the normalization rules.
 The configuration contains deployment labels and paths, not credentials. Policy
 contains nonsecret effective grants, not bearer tokens. Use
 `retrievalDestinationDigest` for recursively sorted object keys; array order
