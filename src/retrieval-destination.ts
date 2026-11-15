@@ -11,7 +11,7 @@ import { unixRetrievalAuthorizer } from "./retrieval-bridge.js";
 import type { EmbeddingAdapter } from "./embeddings.js";
 
 const pathSchema = z.string().refine((p) => isAbsolute(p) && resolve(p) === p);
-const identity = z.string().regex(/^\d+:\d+$/);
+const identity = z.string().regex(/^\d+:\d+:[1-9]\d*$/);
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 const subject = z
   .string()
@@ -93,7 +93,10 @@ const fail = (): never => {
     "Retrieval destination does not match its private approval or physical store",
   );
 };
-const tuple = (s: { dev: bigint; ino: bigint }) => `${s.dev}:${s.ino}`;
+const tuple = (s: { dev: bigint; ino: bigint; birthtimeNs: bigint }) => {
+  if (s.birthtimeNs <= 0n) fail();
+  return `${s.dev}:${s.ino}:${s.birthtimeNs}`;
+};
 async function trustedParent(path: string) {
   pathSchema.parse(path);
   if (!process.getuid) fail();

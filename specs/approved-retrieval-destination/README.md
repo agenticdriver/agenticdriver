@@ -24,3 +24,5 @@ A receipt is a point-in-time initialization record: approved/unconfigured become
 configured descriptor verified, while request access remains unverified until a
 separately authorized actual operation. No receipt certifies a future listener or
 that a caller used the returned configuration in another host composition.
+
+Destination generation is separate from app project binding generation. The app registry owns unpredictable immutable hostBindingId-to-approval mapping because v1 IPC carries no generation/hash. Physical pins include positive birthtimeNs. Package/source provenance is independently verified by the app; receipts attest no code identity.

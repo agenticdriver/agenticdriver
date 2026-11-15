@@ -9,7 +9,7 @@ exposure. It never embeds, listens, changes token grants or chooses a model.
 
 Use the exported schemas in [retrieval-destination.ts](../../src/retrieval-destination.ts)
 as the source of truth. The strict approval binds the full VectorIndexSchema,
-corpus, opaque hostBindingId, generation, exact subject, private socket path,
+corpus, opaque hostBindingId, destination/configuration generation, exact subject, private socket path,
 store identity/capacity and configuration/policy digests. Full index identity
 includes provider, vendor, account, authentication mode, model, dimensions,
 cosine metric and version. The actual adapter's `info` must match; version comes
@@ -54,9 +54,9 @@ HTTP readiness endpoint is introduced.
 ## Two-stage physical identity
 
 Before creation, approval pins the absolute normalized database path and actual
-parent `dev:ino`. The parent must already exist privately. `expectedIdentity:null`
+parent `dev:ino:birthtimeNs`. The parent must already exist privately. `expectedIdentity:null`
 requires an absent file and reserves it with exclusive creation. After creation,
-the receipt records its actual database `dev:ino`, plus path/parent/capacity.
+the receipt records its actual database `dev:ino:birthtimeNs`, plus path/parent/capacity.
 
 Restart under that same approval requires the prior matching private receipt;
 the existing file and parent must still have the recorded identities. An approval
@@ -101,3 +101,36 @@ Current qualification uses disposable private SQLite files and real adapter-info
 domain data with embedding execution forbidden. It does not create an approved
 LitAgent artifact, activate its cached model, touch its regular store or certify
 semantic retrieval. Deployment and genuine application acceptance remain separate.
+
+## Immutable destination commitment
+
+`generation` is a destination/configuration generation. It is independent of an
+app's per-project binding/root/namespace generation. The app binds its local
+record to the destination receipt explicitly; changing a project binding does
+not imply changing a configured host descriptor.
+
+The v1 authorization body carries hostBindingId/subject/corpus, not an approval
+hash or generation. Therefore the app's durable approval registry must mint an
+unpredictable, non-reused SDK-grammar hostBindingId for each changed approved
+destination artifact, and bind it immutably to approvalSha256 and destination
+generation. Restart may reuse it only for the exact same approval. Descriptor,
+config or policy changes require a new label; a previous running composition must
+never receive grants for IDs assigned to a replacement destination. Mint with a
+cryptographic random generator (for example `destination-` plus UUID); do not use
+predictable generation labels as the production commitment.
+
+This registry/history invariant belongs to the app approval owner. The stateless
+SDK helper validates equality within the supplied artifact/config/receipt; it
+cannot detect reuse across unrelated prior artifacts or running hosts. A caller
+without that durable registry has an unresolved prerequisite, not a safe approval.
+The app authorizer must resolve the immutable mapping on every request, alongside
+current source/tombstone permissions. An initialization receipt does not attest a
+live caller or replace this check.
+
+Physical tuples include birthtimeNs to reduce inode-reuse ambiguity. Filesystems
+without a positive birth timestamp are refused. The tuple is not a cryptographic
+file identity or protection against same-principal/admin rollback or truncation.
+The receipt hashes do not attest SDK executable/package code. The app must
+independently verify its pinned source commit and archive checksum before loading
+this helper, and bind that package provenance in its own approval record. Tokens
+and credentials must never be included in these digests.

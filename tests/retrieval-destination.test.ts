@@ -67,7 +67,7 @@ async function fixture() {
     index: { ...embedding.info, metric: "cosine", version: config.version },
     store: {
       path: config.databasePath,
-      parentIdentity: `${parent.dev}:${parent.ino}`,
+      parentIdentity: `${parent.dev}:${parent.ino}:${parent.birthtimeNs}`,
       expectedIdentity: null,
       maxRetiredSources: 10,
     },
@@ -268,6 +268,16 @@ test(
     try {
       const first = await prepareApprovedRetrievalDestination(s.options);
       await first.store.close();
+      const originalReceipt = await readFile(s.receiptPath, "utf8");
+      const wrongBirth = JSON.parse(originalReceipt);
+      const parts = wrongBirth.store.identity.split(":");
+      parts[2] = String(BigInt(parts[2]) + 1n);
+      wrongBirth.store.identity = parts.join(":");
+      await writeFile(s.receiptPath, JSON.stringify(wrongBirth));
+      await assert.rejects(
+        readConfiguredRetrievalDestination(s.approvalPath, s.receiptPath),
+      );
+      await writeFile(s.receiptPath, originalReceipt);
       await rename(s.config.databasePath, join(s.root, "original.sqlite"));
       await writeFile(s.config.databasePath, "", { mode: 0o600 });
       await assert.rejects(
@@ -280,7 +290,9 @@ test(
           previousReceiptPath: s.receiptPath,
         }),
       );
-      s.approval.store.parentIdentity = "0:0";
+      const parentParts = s.approval.store.parentIdentity.split(":");
+      parentParts[2] = String(BigInt(parentParts[2]!) + 1n);
+      s.approval.store.parentIdentity = parentParts.join(":");
       await s.save();
       await assert.rejects(
         prepareApprovedRetrievalDestination({

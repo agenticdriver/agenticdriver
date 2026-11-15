@@ -10,7 +10,7 @@ Proposed deployment labels (not existing authenticated identities):
 
 ```json
 {
-  "hostBindingId": "litagent-knowledge-local-g1",
+  "hostBindingId": "APP_MINTED_IMMUTABLE_DESTINATION_ID_PENDING",
   "generation": 1,
   "subject": "litagent-local",
   "corpus": "litagent-knowledge-g1",
@@ -23,6 +23,9 @@ Proposed deployment labels (not existing authenticated identities):
 }
 ```
 
+The destination generation above is independent of per-project binding generation.
+The app must mint a new unpredictable, immutable hostBindingId per approved
+destination, following the [approved composition contract](approved-retrieval-destination.md).
 The namespace and physical-root identity must come from the application's durable
 binding. Saved connection IDs and usage host IDs are not authenticated binding
 identities. The proposed corpus/version are fixed deployment inputs; a descriptor
