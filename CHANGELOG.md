@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Breaking: provider setup snapshots are `version: 2`. An attempt's `method` is a method ID advertised in `providerDefinitions`; its interaction is `device-code` or `browser-code { url }`, and the new write-only `submit { id, code }` action returns a pasted code. TypeScript, Python, Go, Rust and the shared panel support both. Codex device sign-in is unchanged for users.
+- Codex `clientInfo` reports the installed SDK version. An external `codex login` or `logout` now shows in `status` without a restart.
+
 - Added isolated Linux x64 Antigravity 1.5.1 text execution using existing native sign-in, owned startup proof and native-action denial; host/CLI/setup use `antigravity`.
 
 - Preserve Anthropic's initial tool arguments when a streaming JSON fragment is empty, allowing valid zero-argument application tools to execute.

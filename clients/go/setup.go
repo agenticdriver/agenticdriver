@@ -2,6 +2,7 @@ package agenticdriver
 
 import (
 	"context"
+	"net/url"
 	"regexp"
 	"time"
 )
@@ -24,11 +25,17 @@ type ProviderSetupRequest struct {
 	Revision string               `json:"revision,omitempty"`
 	Method   string               `json:"method,omitempty"`
 	Provider *ProviderSetupConfig `json:"provider,omitempty"`
+	// Code is write-only and only for action "submit". It never appears in a snapshot.
+	Code string `json:"code,omitempty"`
 }
+
+// ProviderSetupInteraction is a "device-code" (VerificationURL, UserCode) or
+// "browser-code" (URL to open; the user then submits the code it shows).
 type ProviderSetupInteraction struct {
 	Type            string `json:"type"`
-	VerificationURL string `json:"verificationUrl"`
-	UserCode        string `json:"userCode"`
+	VerificationURL string `json:"verificationUrl,omitempty"`
+	UserCode        string `json:"userCode,omitempty"`
+	URL             string `json:"url,omitempty"`
 }
 type ProviderSetupAccount struct {
 	Email             *string `json:"email"`
@@ -62,26 +69,41 @@ type ProviderSetupSnapshot struct {
 var setupUUID = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89aAbB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$`)
 var setupInstance = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$`)
 var setupCode = regexp.MustCompile(`^[A-Z0-9-]{4,40}$`)
+var setupMethod = regexp.MustCompile(`^[a-z][a-z0-9-]{0,79}$`)
+var setupSubmitted = regexp.MustCompile(`^[\x21-\x7e]+$`)
+
+func validSetupInteraction(i ProviderSetupInteraction) bool {
+	switch i.Type {
+	case "device-code":
+		return i.URL == "" && i.VerificationURL == "https://auth.openai.com/codex/device" && setupCode.MatchString(i.UserCode)
+	case "browser-code":
+		u, err := url.Parse(i.URL)
+		return i.VerificationURL == "" && i.UserCode == "" && len(i.URL) <= 2048 && err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
+	}
+	return false
+}
 
 func validSetupRequest(r ProviderSetupRequest) bool {
 	switch r.Action {
 	case "list":
-		return r.ID == "" && r.Provider == nil && r.Revision == "" && r.Method == ""
+		return r.ID == "" && r.Provider == nil && r.Revision == "" && r.Method == "" && r.Code == ""
 	case "status", "accept", "cancel":
-		return setupUUID.MatchString(r.ID) && r.Provider == nil && r.Revision == "" && r.Method == ""
+		return setupUUID.MatchString(r.ID) && r.Provider == nil && r.Revision == "" && r.Method == "" && r.Code == ""
+	case "submit":
+		return setupUUID.MatchString(r.ID) && r.Provider == nil && r.Revision == "" && r.Method == "" && len(r.Code) <= 2048 && setupSubmitted.MatchString(r.Code)
 	case "start":
 		p := r.Provider
-		return r.ID == "" && r.Method == "codex-device" && managementRevision.MatchString(r.Revision) && p != nil && p.Kind == "codex" && setupInstance.MatchString(p.ID) && setupInstance.MatchString(p.AccountID) && len(p.Name) <= 100 && len(p.Binary) <= 4096 && (p.Models == nil || len(*p.Models) <= 1000) && (p.ApplicationTools == "" || p.ApplicationTools == "mcp")
+		return r.ID == "" && r.Code == "" && setupMethod.MatchString(r.Method) && managementRevision.MatchString(r.Revision) && p != nil && p.Kind == "codex" && setupInstance.MatchString(p.ID) && setupInstance.MatchString(p.AccountID) && len(p.Name) <= 100 && len(p.Binary) <= 4096 && (p.Models == nil || len(*p.Models) <= 1000) && (p.ApplicationTools == "" || p.ApplicationTools == "mcp")
 	}
 	return false
 }
 func validSetupSnapshot(s ProviderSetupSnapshot, r ProviderSetupRequest) bool {
-	if s.Version != 1 || s.Attempts == nil || len(s.Attempts) > 32 {
+	if s.Version != 2 || s.Attempts == nil || len(s.Attempts) > 32 {
 		return false
 	}
 	ids := map[string]bool{}
 	for _, a := range s.Attempts {
-		if !setupUUID.MatchString(a.ID) || ids[a.ID] || !setupInstance.MatchString(a.ProviderID) || !setupInstance.MatchString(a.AccountID) || a.Name == "" || len(a.Name) > 100 || !managementRevision.MatchString(a.Revision) || a.Method != "codex-device" {
+		if !setupUUID.MatchString(a.ID) || ids[a.ID] || !setupInstance.MatchString(a.ProviderID) || !setupInstance.MatchString(a.AccountID) || a.Name == "" || len(a.Name) > 100 || !managementRevision.MatchString(a.Revision) || !setupMethod.MatchString(a.Method) {
 			return false
 		}
 		ids[a.ID] = true
@@ -95,7 +117,7 @@ func validSetupSnapshot(s ProviderSetupSnapshot, r ProviderSetupRequest) bool {
 				return false
 			}
 		}
-		if i := a.Interaction; i != nil && (i.Type != "device-code" || i.VerificationURL != "https://auth.openai.com/codex/device" || !setupCode.MatchString(i.UserCode)) {
+		if i := a.Interaction; i != nil && !validSetupInteraction(*i) {
 			return false
 		}
 		if account := a.Account; account != nil && (account.Plan == "" || len(account.Plan) > 80 || len(account.ProviderAccountID) > 256 || account.Email != nil && len(*account.Email) > 320) {

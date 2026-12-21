@@ -13,6 +13,7 @@ const submittedCode = z
 const browserUrl = z
   .string()
   .max(2048)
+  .regex(/^https:\/\//)
   .refine((value) => {
     try {
       const url = new URL(value);

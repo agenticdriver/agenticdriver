@@ -48,14 +48,23 @@ pub enum ProviderSetupRequest {
     Cancel {
         id: String,
     },
+    /// Write-only. The code goes to the host once and never appears in a snapshot.
+    Submit {
+        id: String,
+        code: String,
+    },
 }
+/// What the user does to finish a native sign-in.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderSetupInteraction {
-    #[serde(rename = "type")]
-    pub interaction_type: String,
-    pub verification_url: String,
-    pub user_code: String,
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum ProviderSetupInteraction {
+    #[serde(rename_all = "camelCase")]
+    DeviceCode {
+        verification_url: String,
+        user_code: String,
+    },
+    /// Open `url`; the vendor page shows a code the user returns with `Submit`.
+    BrowserCode { url: String },
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +118,36 @@ fn revision(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+fn method(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 80
+        && s.as_bytes()[0].is_ascii_lowercase()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+fn interaction(i: &ProviderSetupInteraction) -> bool {
+    match i {
+        ProviderSetupInteraction::DeviceCode {
+            verification_url,
+            user_code,
+        } => {
+            verification_url == "https://auth.openai.com/codex/device"
+                && (4..=40).contains(&user_code.len())
+                && user_code
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        }
+        ProviderSetupInteraction::BrowserCode { url } => {
+            url.len() <= 2048
+                && reqwest::Url::parse(url).is_ok_and(|u| {
+                    u.scheme() == "https"
+                        && u.host_str().is_some()
+                        && u.username().is_empty()
+                        && u.password().is_none()
+                })
+        }
+    }
+}
 fn uuid(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| match i {
@@ -124,13 +163,18 @@ pub(crate) fn validate_request(r: &ProviderSetupRequest) -> Result<()> {
         ProviderSetupRequest::Status { id }
         | ProviderSetupRequest::Accept { id }
         | ProviderSetupRequest::Cancel { id } => uuid(id),
+        ProviderSetupRequest::Submit { id, code } => {
+            uuid(id)
+                && (1..=2048).contains(&code.len())
+                && code.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        }
         ProviderSetupRequest::Start {
             revision: rev,
-            method,
+            method: m,
             provider: p,
         } => {
             revision(rev)
-                && method == "codex-device"
+                && method(m)
                 && p.kind == "codex"
                 && instance(&p.id)
                 && instance(&p.account_id)
@@ -160,7 +204,7 @@ pub(crate) fn snapshot(
         )
     };
     let parsed: ProviderSetupSnapshot = serde_json::from_value(value).map_err(|_| invalid())?;
-    if parsed.version != 1 || parsed.attempts.len() > 32 {
+    if parsed.version != 2 || parsed.attempts.len() > 32 {
         return Err(invalid());
     }
     let mut ids = std::collections::HashSet::new();
@@ -171,7 +215,7 @@ pub(crate) fn snapshot(
             || !instance(&a.account_id)
             || !text(&a.name, 100)
             || !revision(&a.revision)
-            || a.method != "codex-device"
+            || !method(&a.method)
             || !matches!(
                 a.phase.as_str(),
                 "starting"
@@ -186,15 +230,7 @@ pub(crate) fn snapshot(
             || [&a.created_at, &a.updated_at, &a.expires_at]
                 .iter()
                 .any(|s| !crate::validation::timestamp_valid(s))
-            || a.interaction.as_ref().is_some_and(|i| {
-                i.interaction_type != "device-code"
-                    || i.verification_url != "https://auth.openai.com/codex/device"
-                    || !(4..=40).contains(&i.user_code.len())
-                    || !i
-                        .user_code
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
-            })
+            || a.interaction.as_ref().is_some_and(|i| !interaction(i))
             || a.account.as_ref().is_some_and(|a| {
                 !text(&a.plan, 80)
                     || a.email.as_ref().is_some_and(|s| s.len() > 320)
@@ -227,7 +263,8 @@ pub(crate) fn snapshot(
             }
             ProviderSetupRequest::Status { id }
             | ProviderSetupRequest::Accept { id }
-            | ProviderSetupRequest::Cancel { id } => &a.id == id,
+            | ProviderSetupRequest::Cancel { id }
+            | ProviderSetupRequest::Submit { id, .. } => &a.id == id,
             ProviderSetupRequest::List => true,
         };
         if !matched {
@@ -235,4 +272,51 @@ pub(crate) fn snapshot(
         }
     }
     Ok(parsed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const FIXTURE: &str = include_str!("../../../protocol/fixtures/provider-setup.json");
+
+    #[test]
+    fn submit_and_interaction_union_conformance() {
+        let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+        let accepted = |value: &Value| {
+            serde_json::from_value::<ProviderSetupRequest>(value.clone())
+                .is_ok_and(|r| validate_request(&r).is_ok())
+        };
+        for value in fixture["validRequests"].as_array().unwrap() {
+            assert!(accepted(value), "{value}");
+        }
+        for value in fixture["invalidRequests"].as_array().unwrap() {
+            assert!(!accepted(value), "{value}");
+        }
+        let id = fixture["validRequests"][1]["id"].as_str().unwrap();
+        assert!(!accepted(&serde_json::json!({
+            "action": "submit", "id": id, "code": "x".repeat(2049)
+        })));
+        let list = ProviderSetupRequest::List;
+        let parsed = snapshot(fixture["snapshot"].clone(), &list).ok().unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), fixture["snapshot"]);
+        let first = fixture["snapshot"]["attempts"][0].clone();
+        let one = serde_json::json!({ "version": 2, "attempts": [first.clone()] });
+        let submit = ProviderSetupRequest::Submit {
+            id: first["id"].as_str().unwrap().into(),
+            code: "one-time#Code_8842".into(),
+        };
+        assert!(snapshot(one.clone(), &submit).is_ok());
+        let mut invalid = vec![serde_json::json!({ "version": 1, "attempts": [first.clone()] })];
+        let mut method = first.clone();
+        method["method"] = "Codex_Device".into();
+        invalid.push(serde_json::json!({ "version": 2, "attempts": [method] }));
+        for i in fixture["invalidInteractions"].as_array().unwrap() {
+            let mut attempt = first.clone();
+            attempt["interaction"] = i.clone();
+            invalid.push(serde_json::json!({ "version": 2, "attempts": [attempt] }));
+        }
+        for value in invalid {
+            assert!(snapshot(value.clone(), &list).is_err(), "{value}");
+        }
+    }
 }

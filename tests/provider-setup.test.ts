@@ -11,6 +11,8 @@ import { providerSetup } from "../src/provider-setup.js";
 import { runProcess } from "../src/providers/cli-process.js";
 import { codexDeviceMethod } from "../src/providers/codex-sign-in.js";
 import {
+  matchesSetupResponse,
+  ProviderSetupRequestSchema,
   ProviderSetupSnapshotSchema,
   type ProviderSetupAttempt,
   type ProviderSetupInteraction,
@@ -495,4 +497,46 @@ test("the version 2 wire rejects version 1 snapshots and codes in interactions",
     ],
   });
   assert.equal(JSON.stringify(parsed).includes("leak"), false);
+});
+
+test("TypeScript client conformance: submit and the interaction union", async () => {
+  const fixture = JSON.parse(
+    await readFile(
+      new URL("../protocol/fixtures/provider-setup.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  for (const request of fixture.validRequests)
+    assert.ok(ProviderSetupRequestSchema.safeParse(request).success, request);
+  for (const request of fixture.invalidRequests)
+    assert.equal(
+      ProviderSetupRequestSchema.safeParse(request).success,
+      false,
+      JSON.stringify(request),
+    );
+  const snapshot = ProviderSetupSnapshotSchema.parse(fixture.snapshot);
+  assert.deepEqual(snapshot, fixture.snapshot);
+  assert.ok(matchesSetupResponse(snapshot, { action: "list" }));
+  const [first] = fixture.snapshot.attempts;
+  const one = { version: 2, attempts: [first] };
+  for (const invalid of [
+    { ...one, version: 1 },
+    { ...one, attempts: [{ ...first, method: "Codex_Device" }] },
+    ...fixture.invalidInteractions.map((interaction: unknown) => ({
+      ...one,
+      attempts: [{ ...first, interaction }],
+    })),
+  ])
+    assert.equal(
+      ProviderSetupSnapshotSchema.safeParse(invalid).success,
+      false,
+      JSON.stringify(invalid),
+    );
+  assert.ok(
+    matchesSetupResponse(ProviderSetupSnapshotSchema.parse(one), {
+      action: "submit",
+      id: first.id,
+      code: "one-time#Code_8842",
+    }),
+  );
 });

@@ -60,6 +60,7 @@ Each `ProviderDefinition` contains `kind`, `name`, `description`, `category`
 | ------------------ | ------------------------------------------------------------------------- | ---------------- |
 | `external`         | Use the official runtime's existing sign-in on the connected host         | `native-runtime` |
 | `device-code`      | Owned Codex device sign-in, native verification and explicit confirmation | `native-runtime` |
+| `browser-code`     | Owned sign-in: open a vendor page, then `submit` the code it shows        | `native-runtime` |
 | `api-key`          | Supply the write-only `apiKey` when saving a connection                   | `host`           |
 | `secret-reference` | Set `apiKeyRef` to an existing host credential                            | `host`           |
 
