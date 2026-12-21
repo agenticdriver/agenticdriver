@@ -15,7 +15,8 @@ CodexHomeLayout.ts, AntigravityAuth.ts, antigravityAuthSupport.ts}`,
 provider-acp-registry, effect-codex-app-server}`.
 
 **Copied:** vendor CLI/SDK run unmodified from the user's install; app identified the
-documented way (`CLAUDE_CODE_ENTRYPOINT`, Codex `clientInfo`); login via the vendor's
+documented way (Claude `CLAUDE_AGENT_SDK_CLIENT_APP`, Codex `clientInfo`; T3 Code's
+`CLAUDE_CODE_ENTRYPOINT` is undocumented, per probe 01); login via the vendor's
 own command (`claude auth login`, Codex `account/login/start`, `agy acp --login`, ACP
 authenticate/terminal) with only the URL, device code or pasted code relayed; state
 read only through vendor interfaces (`claude auth status --json`, SDK initialization

@@ -12,8 +12,8 @@ Usage monitoring is out of scope: Usagestat owns it.
 
 ## Next Agent Prompt
 
-Status (2026-12-21): slice 02 Phase A done, and its Phase B is blocked on account
-authorization. 01, 03 and 04 have not started. Base: `origin/main` `b64bac5`,
+Status (2026-12-21): slices 01 and 02 are partly done; each is blocked on a user
+decision about a credential or account. 03 and 04 have not started. Base: `origin/main` `b64bac5`,
 worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
 `spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93 commits
 behind main and holds unrelated uncommitted work.
@@ -36,7 +36,30 @@ decision on re-pinning or reinstalling 1.5.1. Then run `restricted --hooks-dir
 antigravity-acp`, which gates each process with its own control turn. That path,
 including `--include-default-customizations=false`, has not run yet.
 
-Pick up at **slices 01, 03 and 04** and 02 Phase B: they are independent. 01 and 02 are probes
+**Slice 01 state.** The probe is `scripts/probes/claude-agent-sdk.ts`. Findings are in
+`docs/validation/claude-agent-sdk-probe-2026-12-21.md`. Verdict: **partial**.
+- Before dispatch, the restricted controls hold. On Prometheus, SDK **0.3.282** drove
+  the pinned 2.1.282 binary with every `claudeArguments()` control; six of them pass
+  through `extraArgs`. With the prompt withheld, it proved the inventory: no built-in
+  tools, MCP, hooks, commands or memory, or exactly the one owned MCP tool.
+- Checks 1–4 sent no prompt: no Anthropic API key exists in any store, and the November
+  one-use secret is gone. So the literature answer, proposal capture, write refusal and
+  cancellation mid-turn are unproven, and 06 stays blocked.
+- To finish: the user either authorizes piping a key to Prometheus over SSH stdin
+  (`--api-key-file /dev/stdin`), or a local run on the same-SHA binary.
+- The Prometheus `prometheus-claude` profile now reports signed in (claude.ai, max),
+  not signed out. It was not used; using it would be a billing-mode change that needs
+  the user's authorization.
+
+Findings for 06:
+- Exact-pin SDK 0.3.282. 0.3.353 refuses 2.1.282 in MCP mode.
+- Supply a detached `spawnClaudeCodeProcess`, because the SDK's default spawn starts
+  no process group.
+- Keep the `system/init` tools check.
+- Drop `CLAUDE_CODE_ENTRYPOINT`, which is undocumented, for
+  `CLAUDE_AGENT_SDK_CLIENT_APP`.
+
+Pick up at **slices 03 and 04**, 01's model runs and 02 Phase B: they are independent. 01 and 02 are probes
 that can kill or reshape the Claude and ACP branches; 03 proves the shared permission
 relay on Codex, which is already signed in and pinned; 04 generalizes the setup
 contract on the existing Codex device sign-in.
@@ -58,7 +81,7 @@ Update this section before you end your pass: status, next pickup, and the check
 
 ### Checklist
 
-- [ ] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md)
+- [ ] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md) (partial: pre-dispatch controls proven, [findings](../../docs/validation/claude-agent-sdk-probe-2026-12-21.md); model checks 1–4 await an API credential)
 - [ ] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md) (Phase A done: [findings](../../docs/validation/antigravity-acp-probe-2026-12-21.md); Phase B awaits account authorization)
 - [ ] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md)
 - [ ] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md)

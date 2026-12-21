@@ -9,8 +9,9 @@ New `src/providers/claude-agent.ts`, the sole Claude `ProviderAdapter`:
 - `query()` with `pathToClaudeCodeExecutable` = configured binary; missing binary fails
   closed (no bundled binary).
 - Explicit env from `cliEnvironment()` plus `CLAUDE_CONFIG_DIR`, and
-  `CLAUDE_CODE_ENTRYPOINT=agenticdriver` only if 01 found it documented;
-  `process.env` is never inherited.
+  `CLAUDE_AGENT_SDK_CLIENT_APP=agenticdriver/<version>`. 01 found
+  `CLAUDE_CODE_ENTRYPOINT` undocumented, so it is not set. `process.env` is never
+  inherited.
 - `inspect()`: `claude auth status --json` plus zero-prompt SDK initialization for
   account (email masked, plan) and models. Replaces `claude-catalog.ts`'s probe.
 - Restricted mode: the exact controls qualified in 01. Application tools keep the one
