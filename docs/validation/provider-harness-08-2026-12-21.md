@@ -22,14 +22,14 @@ adapter works.
   `/tmp`, `~/.gemini`, `~/.config` and `/run/user/UID` were hidden, and neither
   `DBUS_SESSION_BUS_ADDRESS` nor `XDG_RUNTIME_DIR` was passed.
 
-| Check                                                     | Route                                                                                  | Result                                                                                                                                                                                                                                                            |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--version` inside the sandbox                            | production `acpVersion` through the owned-hook sandbox (owned files mounted read-only) | `1.6.1`                                                                                                                                                                                                                                                           |
-| `initialize`                                              | production `acpHandshake`, which can only send `initialize`                            | `Antigravity ACP Server` `1.6.1`, `protocolVersion: 1`; capabilities as probe 02 recorded (`loadSession`, session resume/close/load/list/fork, `mcpCapabilities.http`, `auth.logout`, `_meta.antigravity` `{ tier, systemPrompt.append, autoReview, turnUsage }`) |
-| `initialize` declaring `clientCapabilities.auth.terminal` | probe 02's `inspect` without `--session`                                               | also advertises `terminal-login` (`type: "terminal"`, `args: ["--login"]`)                                                                                                                                                                                        |
-| Agent environment                                         | production `acpEnvironment`                                                            | `AGY_CLI_DISABLE_AUTO_UPDATE`, `GEMINI_HOME`, `HOME`, `LANG`, `LOGNAME`, `PATH`, `USER`; no key, token, display or bus variable                                                                                                                                   |
-| Profile afterwards                                        | —                                                                                      | only the three empty, `0600` mount points (`antigravity-acp/hooks.json`, `antigravity-acp/settings.json`, `config/mcp_config.json`) plus agy's own `antigravity-acp/log/` file. The read-only mounts kept agy from writing the owned files.                       |
-| Processes afterwards                                      | —                                                                                      | no `agy` process survived                                                                                                                                                                                                                                         |
+| Check                                                     | Route                                                                                  | Result                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--version` inside the sandbox                            | production `acpVersion` through the owned-hook sandbox (owned files mounted read-only) | `1.6.1`                                                                                                                                                                                                                                                                                   |
+| `initialize`                                              | production `acpHandshake`, which can only send `initialize`                            | `Antigravity ACP Server` `1.6.1`, `protocolVersion: 1`; capabilities as probe 02 recorded (`loadSession`, session resume/close/load/list/fork, `mcpCapabilities.http`, `auth.logout`, `_meta.antigravity` `{ tier, systemPrompt.append, autoReview, turnUsage }`)                         |
+| `initialize` declaring `clientCapabilities.auth.terminal` | probe 02's `inspect` without `--session`                                               | also advertises `terminal-login` (`type: "terminal"`, `args: ["--login"]`)                                                                                                                                                                                                                |
+| Agent environment                                         | production `acpEnvironment`                                                            | `AGY_CLI_DISABLE_AUTO_UPDATE`, `GEMINI_HOME`, `HOME`, `LANG`, `LOGNAME`, `PATH`, `USER`; no key, token, display or bus variable                                                                                                                                                           |
+| Profile afterwards                                        | —                                                                                      | only the three empty, `0600` mount points (`antigravity-acp/hooks.json`, `antigravity-acp/settings.json`, `config/mcp_config.json`) plus agy's own `antigravity-acp/log/` file. Empty mount points prove nothing about the mounts: `initialize` never writes them. The next section does. |
+| Processes afterwards                                      | —                                                                                      | no `agy` process survived                                                                                                                                                                                                                                                                 |
 
 ## Findings
 
@@ -42,9 +42,35 @@ adapter works.
   does not declare it at run time. Sign-in launches `--login` from registry data instead.
 - **`oauth-personal` is not permitted.** Through `authenticate` it can open a browser on
   the host, which would bypass the user's consent.
-- **The owned files mount read-only over the private profile without bubblewrap creating
-  host paths.** The policy writes empty mount points first, and only into the private
-  profile.
+- **The policy writes empty mount points first, and only into the private profile,** so
+  bubblewrap never creates a host path itself.
+
+## Sandbox mounts, checked with a generic shell
+
+`antigravityRestrictedRun` was called with `/usr/bin/sh` as the binary, and the shell ran
+inside the production sandbox prefix. No agy and no account were involved. Results:
+
+- Appending to any of the three owned files was refused, and `chmod u+w` on the owned
+  `hooks.json` failed with `Read-only file system`.
+- Writing into the profile worked; writing into `$HOME` was refused.
+- `/run/user/UID` and `~/.gemini` were empty.
+- `DBUS_SESSION_BUS_ADDRESS` was unset.
+- `~/.config` showed only a `gitbutler/settings.json` dated at the run. It was created
+  inside the sandbox's tmpfs and was gone afterwards; the host's `~/.config` content was
+  not visible.
+
+## Replay of probe 02's recorded wire data
+
+This is a replay, not qualification. Every stdout line agy 1.6.1 sent in probe 02's
+email, backpack and cancel processes went through `decodeAcpLine`, and each
+`session/update` through `classifySessionUpdate`. Only kinds and counts were printed.
+
+- All lines decoded, and none was non-JSON.
+- In the email and cancel processes, every update was allowed: text, thought, turn usage,
+  commands and ignored kinds.
+- In the backpack process, the hook-denied `write_file` `tool_call` and its
+  `tool_call_update(failed)` each threw `CLI_POLICY_VIOLATION`. A live run stops at the
+  first one.
 
 ## Pending (needs the user or an account)
 

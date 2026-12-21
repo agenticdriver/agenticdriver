@@ -51,7 +51,8 @@ options are in [choices.md](choices.md).
   when the client declares terminal auth.
 - **Not live, by design:** there is no `kind: "acp"`, no provider definition, no
   `provider-setup` registration, no panel and no export from `providers/index.ts`. A
-  seam test checks all of these. `antigravity.ts`, `antigravity-hook.ts` (the new
+  seam test checks the config kind, the definitions and the export. The
+  `provider-setup` default list and the panel are unchanged. `antigravity.ts`, `antigravity-hook.ts` (the new
   policy reuses it), `kind: "antigravity"` and `check:antigravity` are untouched and
   remain the live owner. The old adapter still pins 1.5.1, so it refuses this host's
   1.6.1.
@@ -77,7 +78,15 @@ options are in [choices.md](choices.md).
      sign-in (with the visual gate) and a re-pointed `check:antigravity`. Delete
      `antigravity.ts`, its `kind`, and the old adapter's tests' bindings. Move
      `antigravity-hook.ts` under the ACP policy. Delete
-     `scripts/probes/antigravity-acp.ts`.
+     `scripts/probes/antigravity-acp.ts`. Also at the cutover:
+     - Make `thoughtLevel` required when the entry lists `thought_level`; omitting it
+       today leaves agy's default, `high`.
+     - Reword `provider-setup.ts`'s Codex-specific `SETUP_SIGN_IN_FAILED` and
+       `CLI_UPGRADE_REQUIRED` messages.
+     - State `antigravity-acp` once. It is written both in the registry arguments and
+       in `acp-antigravity.ts`.
+     - Run the real qualification from `dist`: the policy copies the compiled
+       `antigravity-hook.js`.
 
 **Slice 06 state (landed; API-key billing pending).** The sole Claude owner is
 `src/providers/claude-agent.ts`.
