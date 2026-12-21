@@ -232,3 +232,93 @@ README open question 3 was delegated to the slice; the recommended option was ta
   `@agenticdriver/sdk` and does not install the peer, so a Claude connection there
   reports `CLI_UPGRADE_REQUIRED` until the peer is added to its package. Left
   for the user to decide (bundle size, the bundled-binary omission).
+
+## ACP adapter and the Antigravity entry (slice 08, first pass)
+
+Built without an account; what still needs one is listed in the README.
+
+- **Hand-rolled client** (the recommended delegated option), in the style of
+  `codex-app-server.ts`, on `runProcess`. Ids are integers the client issues once, and
+  each settles once. An unknown or repeated response id is `INVALID_CLI_OUTPUT`; the
+  probe ignored it. A message is limited to 1 MB, open requests to 8, and lifetime
+  output to the existing 2 MB `runProcess` cap. A normal probe turn was about 30 KB.
+- **Pin: agy 1.6.1 replaces 1.5.1** for the ACP entry, the version probe 02 qualified.
+  The old adapter still requires 1.5.1, so it refuses this host until the cutover
+  deletes it. The pin is exact: 1.6.2 would need requalifying.
+- **The registry is data; the policy is named.** An entry holds an id, an exact version,
+  a launch (binary name or absolute path plus arguments), the profile flag, an optional
+  profile variable (`GEMINI_HOME`, which probe 02 also set), the variables it passes
+  through, fixed values, its permitted sign-in methods and a `policy` name. Code under
+  that name owns the pre-execution gate (`acp-antigravity.ts`). The schema rejects
+  ranges, credential-like pass-through names, and a credential variable that also passes
+  through.
+- **Restricted mode fails closed on every native step.** Each `session/request_permission`
+  gets the single-use reject option, or `cancelled` when there is none (never an allow
+  option, never a persistent reject), and then the run fails. A `tool_call` or
+  `tool_call_update` fails the run, even a hook-denied one. So do `plan`, mode changes,
+  non-text message content and unknown update kinds. `fs/*` and `terminal/*` are not
+  advertised, and a request for either fails the run.
+- **Antigravity's gate is probe 02's.** The owned `hooks.json` (the existing
+  `antigravity-hook.ts`), strict `settings.json` and an empty MCP config are mounted
+  read-only over empty mount points in the private profile. Only the audit log is
+  writable. Each run starts with a blocked control turn, which must leave a
+  `SessionStart` record for 1.6.1 and a `PreInvocation(block)` record, with no text and
+  no reported turn usage. Then exactly one `PreInvocation(run)`, a `PostInvocation` and no
+  `PreToolUse`. The model and `thought_level` must come back as `currentValue`, and `mode`
+  must be `default`. Nothing falls back.
+- **Slash commands.** ACP keeps advertising agy's built-ins. The application prompt is the
+  same JSON envelope the old adapter sends, so it never starts with `/`; a seam test
+  checks that. Whether a hook would stop a slash command is untested.
+- **Sign-in methods.** Only `terminal-login` (`--login`) is permitted, as a
+  `browser-code` method on `https://accounts.google.com`. `oauth-personal` through
+  `authenticate` can open a browser on the host. None of agy's methods is typed
+  `env_var` or names a variable, so no key is injected. The generic `agent` and `env_var`
+  handlers exist for later entries. `SetupMethod.interaction` gained `"none"` for
+  `agent` methods, where the agent finishes sign-in itself. The method kind is the entry
+  id (`antigravity`). Whether the config kind stays `antigravity` or becomes `acp` is
+  still the cutover's call.
+- **"Consent before the URL" reading.** No protocol change: the handler never opens
+  anything, and the process gets no display or browser variable, so it cannot open
+  anything either. The URL reaches the user only as an origin-checked `browser-code`
+  interaction, after they started the attempt. The code is awaited only after that
+  interaction is published, and written once. The other reading, a separate consent
+  action before the URL is even published, would change contract 3, and was not taken.
+- **`runProcess` reads stderr lines** (`onStderrLine`), because nobody knows which
+  stream `--login` prints its URL on.
+- **Not live yet.** There is no `kind: "acp"`, no provider definition, no
+  `provider-setup` registration and no export from `providers/index.ts`. A seam test
+  checks this, so `antigravity.ts` stays the only Antigravity owner until the real gate
+  passes.
+
+## Antigravity account model (decision for the user)
+
+Probe 02 showed that `--gemini-dir` does not isolate accounts. agy 1.6.1 loads its Google
+sign-in from the shared OS keyring (Secret Service over `/run/user/UID/bus`), whatever
+the profile. The adapter currently hides the bus. A run therefore authenticates only if
+the profile itself holds a sign-in, and otherwise fails closed to `CLI_AUTH_REQUIRED`.
+Choose one:
+
+1. **Read-only Secret Service proxy (probe 02's route).** `xdg-dbus-proxy` forwards only
+   Secret Service lookups and reads into the sandbox.
+   - For: it worked in Phase B, needs no new sign-in, and leaves the keyring unchanged.
+   - Against: every connection on the host uses whichever Google account the keyring
+     holds, so there is one account per OS user. A token refresh cannot be written back:
+     it was not exercised, and could fail once the token expires. It adds a
+     `xdg-dbus-proxy` dependency, and the keyring must be unlocked.
+2. **Fresh login per profile**, if `agy acp --login` with the keyring hidden stores its
+   token in the profile (Phase A found agy looking up
+   `<app-data-dir>/antigravity-oauth-token`).
+   - For: real per-connection accounts, the same model as Codex and Claude, and no
+     keyring access at all.
+   - Against: it is unverified. If the token lands in the profile only with the
+     undocumented `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, the scope firewall rules this out
+     (undocumented internals). The first account check of the next pass answers this.
+3. **One account per host (or per OS user).** Grant the real keyring bus to the sandbox
+   and document that the host's single Antigravity sign-in serves every connection.
+   - For: simplest, and matches how agy is designed today.
+   - Against: there is no isolation between connections, and agy, not AgenticDriver,
+     decides which account runs. A sign-in through AgenticDriver would replace the
+     account every other agy use on the machine sees.
+
+Recommended order: test option 2 first. If it holds without undocumented variables, take
+it. Otherwise choose between 1 and 3.

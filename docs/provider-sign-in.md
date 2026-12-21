@@ -161,10 +161,19 @@ version.
 
 ## Agent Client Protocol methods
 
-ACP agents will map onto this contract when their adapter lands:
-`env_var` methods use the existing `api-key` and `secret-reference` methods;
-`agent` methods drive ACP `authenticate` through a sign-in attempt; `terminal`
-methods are host-local only, with no remote terminal.
+ACP agents map onto this contract as follows:
+
+- `env_var` methods use the existing `api-key` and `secret-reference` methods.
+  Exactly that one variable is injected.
+- `agent` methods drive ACP `authenticate` through a sign-in attempt that has no
+  interaction.
+- `terminal` methods, such as Antigravity's `agy acp --login`, run on the host and
+  relay only their sign-in URL and the pasted code, as `browser-code`. There is no
+  remote terminal. The process gets no display or browser variable, so it cannot
+  open the URL itself.
+
+No ACP method is offered yet. The handlers exist, but Antigravity keeps its current
+adapter until the ACP owner passes its real qualification.
 
 ## Qualification
 

@@ -16,10 +16,68 @@ Status (2026-12-21): **06 has landed on this branch**: Claude runs through the
 Claude Agent SDK and `claude -p` is deleted. Its subscription gate passed on
 Prometheus; API-key billing is pending. 03 and 04 have landed (04's fresh device
 sign-in is pending a person). Slice 02's probe answered yes through the owned
-hooks; slice 01 answered yes on the Claude Max subscription. Base: `origin/main`
+hooks; slice 01 answered yes on the Claude Max subscription. **08 is partial**:
+the ACP client, registry, Antigravity policy and ACP sign-in handlers are built and
+seam-tested without an account, but they are not live, and the cutover waits for the
+user (see the slice 08 state below). Base: `origin/main`
 `b64bac5`, worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
 `spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93
 commits behind main and holds unrelated uncommitted work.
+
+**Slice 08 state (partial; everything that needs an account is pending).** Built
+without an account while the user was away. Evidence:
+`docs/validation/provider-harness-08-2026-12-21.md`; choices and the account-model
+options are in [choices.md](choices.md).
+- **Built:**
+  - `src/providers/acp.ts`: a hand-rolled stdio JSON-RPC client and restricted
+    `ProviderAdapter`, with strict id correlation, bounded messages and open requests,
+    and agent-request dispatch. Teardown goes through `runProcess` process groups. It
+    advertises no `fs/*` or `terminal/*` capability. Every permission request is
+    refused with the single-use reject option and fails the run. Any `tool_call` or
+    `tool_call_update`, a plan, a mode change or an unknown update fails the run.
+  - `acp-registry.ts`: data only. Antigravity is `agy acp --gemini-dir <profile>`,
+    pinned to **1.6.1**, and permits only `terminal-login`.
+  - `acp-antigravity.ts`: the entry's policy, probe 02's gate. Owned hooks, strict
+    settings and an empty MCP config are mounted read-only over empty mount points in
+    the private profile. It runs the blocked control turn and verifies the audit.
+    `/tmp`, `~/.gemini`, `~/.config` and `/run/user/UID` are hidden.
+  - `acp-sign-in.ts`: `terminal` → `browser-code`, `agent` → `authenticate` (new
+    `SetupMethod.interaction: "none"`), and `env_var` → the existing secret methods.
+  - `runProcess` gained `onStderrLine`.
+  - Seam tests in `tests/acp.test.ts`.
+- **Account-free agy check:** `--version` and `initialize` through the production
+  sandbox and `acpHandshake`, which can send nothing else. Result: 1.6.1, protocol 1.
+  Every auth method is untyped, so none is `env_var`. `terminal-login` appears only
+  when the client declares terminal auth.
+- **Not live, by design:** there is no `kind: "acp"`, no provider definition, no
+  `provider-setup` registration, no panel and no export from `providers/index.ts`. A
+  seam test checks all of these. `antigravity.ts`, `antigravity-hook.ts` (the new
+  policy reuses it), `kind: "antigravity"` and `check:antigravity` are untouched and
+  remain the live owner. The old adapter still pins 1.5.1, so it refuses this host's
+  1.6.1.
+- **Unexercised:** everything past `initialize` has never run against agy: the gate,
+  the turns, cancellation, the login relay and account verification.
+- **Needs the user, in this order:**
+  1. **Account model** (decision; options in [choices.md](choices.md)): the read-only
+     Secret Service proxy, a fresh login per profile, or one account per host.
+     Without a decision, runs fail closed to `CLI_AUTH_REQUIRED` unless the profile
+     holds a sign-in.
+  2. **Fresh-profile `agy acp --login`**, with the user signing in. Record where the
+     token lands (profile or keyring), the stream the URL prints on, the prompt and
+     the exit code. If the token lands in the profile only with the undocumented
+     `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, that is a blocker.
+  3. **Settings-layer enforcement**: whether strict `settings.json` denies anything
+     on its own. Probe 02 saw every denial come from the hook.
+  4. **Real qualification on the new owner** (`gemini-helium`, `low`): the blocked
+     zero-usage control turn, the email task, the backpack write, which must now
+     fail at the first `tool_call` with the target absent, and cancellation with no
+     survivor. Also check whether a hook gates a built-in slash command.
+  5. **Then the cutover**: wire the config kind (delegated: `antigravity` or
+     `acp`), the provider definition, `provider-setup` registration, the panel
+     sign-in (with the visual gate) and a re-pointed `check:antigravity`. Delete
+     `antigravity.ts`, its `kind`, and the old adapter's tests' bindings. Move
+     `antigravity-hook.ts` under the ACP policy. Delete
+     `scripts/probes/antigravity-acp.ts`.
 
 **Slice 06 state (landed; API-key billing pending).** The sole Claude owner is
 `src/providers/claude-agent.ts`.
@@ -172,9 +230,11 @@ Findings are in `docs/validation/provider-harness-04-2026-12-21.md`.
 - To finish it: see slice 06's pending API-key step (the probe was folded into
   06's owner and deleted).
 
-Pick up at **05** (Claude sign-in, on 04's contract), **07** (Claude workspace,
-now that 03 and 06 have landed) or **08** (ACP adapter). Finish 04's pending
-fresh sign-in and 06's API-key run with the user when they are available.
+Pick up at **05** (Claude sign-in, on 04's contract) or **07** (Claude workspace,
+now that 03 and 06 have landed). **08** continues only with the user: the account
+model decision, then the fresh login and the real qualification (list above).
+Finish 04's pending fresh sign-in and 06's API-key run with the user when they are
+available.
 
 The `sdk-roadmap` checkout's uncommitted remote-access cleanup was dropped from this
 plan (open question 4, answered 2026-12-21): main superseded it by making Better
@@ -198,7 +258,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [ ] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md)
 - [x] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md) (Agent SDK owner landed, `claude -p` deleted; subscription check passed: [findings](../../docs/validation/provider-harness-06-2026-12-21.md); API-key billing pending; Claude sign-in is slice 05; desktop peer packaging needs the user)
 - [ ] 07 Claude workspace mode — [slice](slices/07-claude-workspace.md)
-- [ ] 08 Generic ACP adapter and Antigravity cutover (deletes old Antigravity adapter) — [slice](slices/08-acp-adapter-antigravity-cutover.md)
+- [ ] 08 Generic ACP adapter and Antigravity cutover (deletes old Antigravity adapter) — [slice](slices/08-acp-adapter-antigravity-cutover.md) (**partial**: ACP client, registry, Antigravity policy and sign-in handlers built and seam-tested, not live; account-free `initialize` check: [findings](../../docs/validation/provider-harness-08-2026-12-21.md). Needs the user: account model, fresh-profile login, settings enforcement, real qualification, then the cutover.)
 - [ ] 09 ACP workspace mode — [slice](slices/09-acp-workspace.md)
 - [ ] 10 ACP registry entries: Grok Build, Copilot, OpenCode — [slice](slices/10-acp-registry-entries.md)
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
