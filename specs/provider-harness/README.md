@@ -117,11 +117,11 @@ options are in [choices.md](choices.md).
   To finish: the user supplies a key through `request_secret`, a separate unit
   configures a `claude-code` provider with `apiKeyRef`, and
   `qualify-claude-agent.mjs` runs against it.
-- **Needs the user (regression):** the desktop companion hosts providers
-  in-process and does not install the peer, so an existing Claude connection there
-  now reports `CLI_UPGRADE_REQUIRED` instead of running. Fix: add the peer to
-  `apps/desktop/package.json` and keep its ~240 MB bundled binary out of the
-  package. Left for the user because it changes the desktop bundle.
+- Desktop companion: fixed after the user approved it (2026-12-21). `apps/desktop`
+  depends on the exact peer, and electron-builder excludes the per-platform
+  `@anthropic-ai/claude-agent-sdk-*` binary packages; the desktop uses the user's
+  configured `claude` binary. Not packaged and size-checked locally; CI's
+  `package:linux` builds it.
 - For 07: build Claude workspace mode in `claude-agent.ts`. `canUseTool` is the
   natural `requestPermission` caller, but setting it adds
   `--permission-prompt-tool stdio` to argv, which needs qualifying on 2.1.282.
@@ -265,7 +265,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md) (relay, containment, Codex workspace mode, protocol and clients landed; real check passed: [findings](../../docs/validation/provider-harness-03-2026-12-21.md); file-change/permission approvals and paired-connection workspace grants not exercised or not in scope)
 - [x] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md) (contract, clients and panel landed; existing-sign-in run passed: [findings](../../docs/validation/provider-harness-04-2026-12-21.md); fresh device sign-in and external-logout check pending a person)
 - [ ] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md)
-- [x] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md) (Agent SDK owner landed, `claude -p` deleted; subscription check passed: [findings](../../docs/validation/provider-harness-06-2026-12-21.md); API-key billing pending; Claude sign-in is slice 05; desktop peer packaging needs the user)
+- [x] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md) (Agent SDK owner landed, `claude -p` deleted; subscription check passed: [findings](../../docs/validation/provider-harness-06-2026-12-21.md); API-key billing pending; Claude sign-in is slice 05; desktop peer fixed)
 - [ ] 07 Claude workspace mode — [slice](slices/07-claude-workspace.md)
 - [ ] 08 Generic ACP adapter and Antigravity cutover (deletes old Antigravity adapter) — [slice](slices/08-acp-adapter-antigravity-cutover.md) (**partial**: ACP client, registry, Antigravity policy and sign-in handlers built and seam-tested, not live; account-free `initialize` check: [findings](../../docs/validation/provider-harness-08-2026-12-21.md). Needs the user: account model, fresh-profile login, settings enforcement, real qualification, then the cutover.)
 - [ ] 09 ACP workspace mode — [slice](slices/09-acp-workspace.md)
@@ -393,12 +393,9 @@ These came from the drafts, not from the user:
 1. Antigravity: answered for 02. The user authorized reusing the existing keyring
    sign-in with a fresh profile, read-only. Slice 08's account model is still open.
    Which accounts may be used for Grok Build, Copilot and OpenCode? (Blocks 10.)
-2. Claude sign-in entry point. Anthropic forbids apps offering Claude.ai login. The
-   plan puts a "sign in" action that runs the unmodified `claude auth login` in the
-   **host owner's** management panel/desktop only, never in a consumer app's UI, and
-   relays the claude.ai one-time code into the binary's stdin for remote hosts the user
-   owns (as T3 Code does). Accept that boundary, or restrict Claude sign-in to a local
-   terminal on the host?
+2. Answered 2026-12-21: offer both. Sign in locally in a terminal on the host, or
+   remotely from the host owner's panel/desktop, which runs the unmodified
+   `claude auth login` and relays the one-time code. Never in a consumer app's UI.
 3. Answered by slice 06 (delegated): the Agent SDK ships as an optional peer
    dependency pinned to exactly 0.3.282. See [choices.md](choices.md).
 4. Answered 2026-12-21: leave the `sdk-roadmap` remote-access cleanup uncommitted and
