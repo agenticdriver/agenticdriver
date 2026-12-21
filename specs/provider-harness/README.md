@@ -16,7 +16,8 @@ Status (2026-12-21): slice 02's probe has answered its question. Pre-execution d
 over ACP on agy 1.6.1 holds **through the owned hooks**; the strict-settings layer is
 unverified, and two checks move to 08. Slice 01's answer is **yes on the Claude Max
 subscription**; API-key mode is pending. 04 has landed on this branch; its fresh
-device sign-in is pending a person. 03 has not started. Base: `origin/main` `b64bac5`,
+device sign-in is pending a person. 03 has landed on this branch with its real
+check passed on Prometheus. Base: `origin/main` `b64bac5`,
 worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
 `spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93 commits
 behind main and holds unrelated uncommitted work.
@@ -57,6 +58,38 @@ Slice 08 must:
 
 `config/hooks.json` was not tested under a prompt. The keyring reuse was authorized for
 this probe only.
+
+**Slice 03 state (landed).** Contracts 1 and 2 are in place.
+- `src/workspace.ts` owns containment: host `workspaces: [{ id, path }]`,
+  realpath resolution component by component, rejection of `..`, symlink and
+  dangling-symlink escapes, and case-sensitive comparison.
+- `nativePermissionRelay` in `src/approvals.ts` relays
+  `ProviderContext.requestPermission` through the `ApprovalManager` live, via
+  `withProgress`. `native_*` names are reserved for host and application tools.
+- Codex workspace mode is in `src/providers/codex-app-server.ts` with the mappers
+  in `src/providers/codex-workspace.ts`. It handles exactly the three v2 approval
+  methods Codex 0.157.0 sends (sources in [choices.md](choices.md)).
+- The real check passed on Prometheus: shortlist written, one escalation relayed
+  and denied with no effect, nothing changed outside, and cancellation while
+  waiting reaped Codex and reported `uncertain`. See
+  `docs/validation/provider-harness-03-2026-12-21.md` and
+  `scripts/qualify-workspace-mode.mjs`.
+- For 07 and 09: implement `requestPermission` callers only; reuse
+  `nativePermissionRelay`, `withinWorkspace` and the reserved names unchanged.
+  The provider advertises `capabilities.workspace` and receives
+  `request.workspace.root`. Grant checks live beside the `FORBIDDEN` block in
+  `server.ts`.
+- **Not exercised in a real run:** `native_file_change` and `native_permission`
+  approvals, the unrelayed out-of-folder decline, an approved escalation and a
+  host restart mid-run. Seam tests cover the mappers, decline and cleanup.
+- **Deviations:** the real case is `scripts/qualify-workspace-mode.mjs`, not a
+  `test:real` case. `test:real` connects through a paired-connection profile, and
+  paired connection grants cannot name a workspace in this slice (they stay
+  unchanged in the protocol; workspace grants come from static tokens or
+  application authentication). Adding workspace grants to pairing is open.
+- `tests/job-handoff.test.ts` "separate processes competing from one
+  observation acquire exactly one owner" timed out once at 15 s under load
+  during this pass and passed on rerun; it does not touch workspace code.
 
 **Slice 04 state (landed; one real check pending).** The setup method contract is
 in `src/setup-types.ts` and `src/provider-setup.ts`. `codexDeviceMethod` in
@@ -119,14 +152,11 @@ Findings for 06:
 - Drop `CLAUDE_CODE_ENTRYPOINT`, which is undocumented, for
   `CLAUDE_AGENT_SDK_CLIENT_APP`.
 
-Pick up at **slice 03**, and at **05**, which now has 04's contract. Finish 04's
-pending fresh sign-in with the user when they are available. 06 has its
+Pick up at **05**, which now has 04's contract, or at **08**, which can start now
+that 04 has landed. 07 and 09 build on 03's relay once 06 and 08 land. Finish
+04's pending fresh sign-in with the user when they are available. 06 has its
 parity "yes" for subscription billing. Its API-billing verification waits on 01's
-pending API-key run. 08 can start
-once 04 lands. 01 and 02 are probes
-that can kill or reshape the Claude and ACP branches; 03 proves the shared permission
-relay on Codex, which is already signed in and pinned; 04 generalizes the setup
-contract on the existing Codex device sign-in.
+pending API-key run.
 
 The `sdk-roadmap` checkout's uncommitted remote-access cleanup was dropped from this
 plan (open question 4, answered 2026-12-21): main superseded it by making Better
@@ -145,7 +175,7 @@ Update this section before you end your pass: status, next pickup, and the check
 
 - [x] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md) (subscription: yes; API-key mode pending; [findings](../../docs/validation/claude-agent-sdk-probe-2026-12-21.md))
 - [x] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md) (probe answered — denial holds through the owned hooks: [findings](../../docs/validation/antigravity-acp-probe-2026-12-21.md); fresh-profile login and settings-layer enforcement move to 08)
-- [ ] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md)
+- [x] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md) (relay, containment, Codex workspace mode, protocol and clients landed; real check passed: [findings](../../docs/validation/provider-harness-03-2026-12-21.md); file-change/permission approvals and paired-connection workspace grants not exercised or not in scope)
 - [x] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md) (contract, clients and panel landed; existing-sign-in run passed: [findings](../../docs/validation/provider-harness-04-2026-12-21.md); fresh device sign-in and external-logout check pending a person)
 - [ ] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md)
 - [ ] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md)
