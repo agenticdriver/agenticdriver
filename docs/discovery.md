@@ -121,7 +121,7 @@ disable redirects. Pagination follows the documented model-list cursors. Routes:
 Compatible endpoints use the same GET `models` route; an unsupported route is
 reported without trying generation as a substitute.
 
-CLI probes run feature help and supported status commands in an empty temporary
+CLI probes run version or feature checks and supported status commands in an empty temporary
 working directory using the configured account directory and restricted
 environment. [Codex `login status`](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
 and [Claude Code `auth status`](https://code.claude.com/docs/en/cli-reference)
@@ -144,15 +144,19 @@ model access is established. `complete` describes pagination completeness, not
 fresh account verification. A failed catalog probe retains the honest local
 login/configured-inventory result. Credentials stay inside the official CLI.
 
-Claude Code 2.1.282 uses the official SDK initialization response in another
-restricted process after its saved-login check. No user message is sent. Both
-reported aliases and their optional `resolvedModel` IDs are retained, including
-context-window suffixes such as `[1m]`. The response is bounded to 1,000 unique
-IDs; truncation sets `complete: false`. As with Codex, health remains **unknown**:
-the native list can be bundled/cached and is not proof of entitlement. Other
-Claude versions retain the configured, incomplete inventory until qualified.
-Malformed replies and native authority requests cannot turn into model runs.
-See the [native Claude metadata evidence](validation/claude-catalog-2026-09-26.md).
+Claude Code 2.1.282 reports its catalog through the
+[Claude Agent SDK](providers.md#claude-agent-sdk-runtime) initialization response,
+in another restricted process after its saved-login check. No user message is
+sent. Both reported aliases and their optional `resolvedModel` IDs are retained,
+including context-window suffixes such as `[1m]`. The response is bounded to 1,000
+unique IDs; truncation sets `complete: false`. As with Codex, health remains
+**unknown**: the native list can be bundled/cached and is not proof of
+entitlement. Other Claude versions, or a host without the pinned Agent SDK peer,
+report `CLI_UPGRADE_REQUIRED`. Malformed replies cannot turn into model runs.
+The [Agent SDK cutover check](validation/provider-harness-06-2026-12-21.md)
+records the current evidence; the
+[earlier metadata evidence](validation/claude-catalog-2026-09-26.md) covers the
+transport it replaced.
 
 Gemini CLI's configured IDs remain explicitly incomplete. Its official ACP
 `session/new` reply contains a catalog, but an isolated 0.58.0 fixture confirms

@@ -4,6 +4,7 @@
 
 - Breaking: provider setup snapshots are `version: 2`. An attempt's `method` is a method ID advertised in `providerDefinitions`; its interaction is `device-code` or `browser-code { url }`, and the new write-only `submit { id, code }` action returns a pasted code. TypeScript, Python, Go, Rust and the shared panel support both. Codex device sign-in is unchanged for users.
 - Codex `clientInfo` reports the installed SDK version. An external `codex login` or `logout` now shows in `status` without a restart.
+- Breaking: Claude Code now runs through the official Claude Agent SDK instead of `claude -p`. Install the optional peer `@anthropic-ai/claude-agent-sdk@0.3.282` (with `--omit=optional`) on hosts that run Claude; without it Claude reports `CLI_UPGRADE_REQUIRED`. Every Claude mode requires the exact Claude Code 2.1.282 binary. Saved Claude connections and their account directories are unchanged.
 
 - Added isolated Linux x64 Antigravity 1.5.1 text execution using existing native sign-in, owned startup proof and native-action denial; host/CLI/setup use `antigravity`.
 

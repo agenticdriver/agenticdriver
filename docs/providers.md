@@ -17,7 +17,7 @@ application or host; this SDK does not silently pick a model or change billing m
 | `xaiResponses({ apiKey })` (unreleased) | `xai`               | xAI API key; Responses                | Yes                                                   |
 | `openaiCompatible({ baseUrl, apiKey })` | `openai-compatible` | Compatible API key                    | Yes, if endpoint supports functions                   |
 | `codex()`                               | `codex`             | Official CLI's existing session       | Text; opt-in application tools on qualified Linux x64 |
-| `claudeCode()`                          | `claude-code`       | Official CLI's existing session       | Text; unreleased opt-in MCP tools on qualified Linux x64       |
+| `claudeCode()`                          | `claude-code`       | Official CLI's existing session, through the Claude Agent SDK | Text; unreleased opt-in MCP tools on qualified Linux x64       |
 | `geminiCli()`                           | `gemini-cli`        | Official CLI's cached authentication  | Text only                                             |
 | `antigravity()` (unreleased) | `antigravity` | Existing native Antigravity sign-in | Text only; owned native-action denial on qualified Linux x64 |
 
@@ -83,13 +83,57 @@ Each operation receives a fresh private native home, `--bare`, and only its
 explicit API credential. Native authentication must report the API-key method
 before a prompt is submitted. Native sign-in, alternate accounts and ambient API
 keys are never fallback routes. The owned proposal helper receives no API key.
-This mode requires the reviewed Claude Code 2.1.282 binary and supports the same
+This mode uses the same [Agent SDK runtime](#claude-agent-sdk-runtime) and
+qualified Claude Code 2.1.282 binary as subscription mode and supports the same
 explicit `applicationTools: "mcp"` option. Usage remains native `cli-report`;
 CLI cost estimates do not become invoice evidence. The direct `anthropic()` API
 adapter remains a separately selected connection.
 
 [Current native controls and API-mode application acceptance](validation/claude-tools-2026-11-05.md)
 record what has actually been exercised.
+
+## Claude Agent SDK runtime
+
+`claudeCode()` drives Claude Code through `@anthropic-ai/claude-agent-sdk`, an
+optional peer dependency pinned to exactly **0.3.282**. Install it beside the SDK
+on every host that runs Claude:
+
+```sh
+npm install --save-exact --omit=optional @anthropic-ai/claude-agent-sdk@0.3.282
+```
+
+`--omit=optional` skips the Agent SDK's bundled Claude Code binary, which this
+adapter never runs. Without the peer, or with another version, discovery reports
+`CLI_UPGRADE_REQUIRED` and runs fail with that code before any native process
+starts. The SDK release is paired with the Claude Code **2.1.282** binary: other
+releases change the native arguments and environment even against the same
+binary, so the pin is exact and moves only after requalification.
+
+Every mode requires the configured binary to report exactly
+`2.1.282 (Claude Code)`. A missing binary fails closed; the adapter never falls
+back to a bundled or different binary. Earlier text-only runs accepted any
+version that listed the restricted flags in `--help`; that check is gone.
+
+The native process gets an explicit environment: the CLI allowlist, the selected
+`accountDirectory` as `CLAUDE_CONFIG_DIR`, and
+`CLAUDE_AGENT_SDK_CLIENT_APP=agenticdriver/<SDK version>`, the Agent SDK's
+documented application identifier. The adapter's own process environment is
+never inherited. The Agent SDK adds its own `CLAUDE_AGENT_SDK_VERSION` and
+`CLAUDE_CODE_ENTRYPOINT=sdk-ts`; AgenticDriver does not set the latter.
+
+Claude Code runs in its own process group. A confirmed application-tool proposal
+or a cancellation sends `SIGTERM` to the whole group at once, then `SIGKILL` after
+one second, without waiting for the Agent SDK's graceful close. The group is also
+reaped when the native process exits, and the operation settles only after it has
+exited. After a proposal interrupt the SDK stops reading native messages: Claude
+Code's own error result for the closed helper connection is never an MCP answer.
+Model text claiming an effect (for example "saved to …") is never evidence that
+anything happened; only SDK events are.
+
+Discovery reads the account through `claude auth status --json` and the model
+catalog through the Agent SDK's initialization response, in a separate restricted
+process that never sends a prompt. AgenticDriver never reads Claude credential
+files. Saved Claude connections keep working unchanged once the peer is installed.
 
 The [four-language API tool checks](validation/api-tools-2026-11-05.md) record
 actual OpenAI Responses and Anthropic Messages execution, application approvals,
@@ -168,17 +212,20 @@ used by `GEMINI_CLI_HOME`; it is not the `.gemini` directory itself.
   Native shell, file, image, agent, MCP and goal operations are unavailable in
   the default text registry. Global `AGENTS.md` and skill descriptions still enter
   the prompt. See the [native evidence and limits](validation/codex-2026-09-25.md).
-- Claude Code defaults to restricted mode, safe mode, no tools, strict empty MCP
-  configuration, no session persistence, and noninteractive permissions. Development
-  source explicitly disables fallback chains and switching models after a flagged
-  response; a refusal remains a refusal on the selected model. Its separately
-  qualified [metadata probe](validation/claude-catalog-2026-09-26.md) does not submit
-  a prompt. The [dated execution qualification](validation/claude-2026-09-26.md)
-  covers native Linux 2.1.282 text execution and two inexpensive live Haiku 4.5 checks, including
-  cancellation, Usagestat capture and provider-specific billing/deployment limits.
-  The unreleased [application-tool opt-in](native-tools.md) uses explicit
-  restricted MCP ownership; its current real acceptance is blocked by the
-  selected native account being signed out.
+- Claude Code runs through the official Claude Agent SDK, which drives the
+  configured, unmodified Claude Code binary; the SDK's bundled binary is never
+  used. See [Claude Agent SDK runtime](#claude-agent-sdk-runtime). Each run uses
+  restricted mode, safe mode (text) or disabled Chrome (application tools), no
+  built-in tools, no slash commands, strict empty MCP configuration, no setting
+  sources, no session persistence, noninteractive permissions, and settings that
+  disable hooks, automatic memory, fallback chains and switching models after a
+  flagged response; a refusal remains a refusal on the selected model. Before any
+  application content is sent, the SDK's zero-prompt initialization must report
+  no built-in tools, no slash commands and exactly the owned MCP server and tools
+  (none in text mode). The first native `system/init` message must agree. The
+  [dated execution qualification](validation/claude-2026-09-26.md) and the
+  [Agent SDK cutover check](validation/provider-harness-06-2026-12-21.md) record
+  what has actually run.
 - Gemini CLI uses a settings override with an empty effective tool allowlist,
   disabled hooks/extensions/MCP/skills/agents/auto-memory, an empty context configuration, and a
   supplemental deny-tools policy. Host administrators' policies still apply.
@@ -190,7 +237,7 @@ output limits and the SDK's output-byte limit. Inactivity timeouts are optional
 and disabled by default for both CLI and API providers.
 
 API adapters request SSE and forward text deltas before a turn completes. Claude
-Code runs with `stream-json` and partial messages; Gemini CLI uses `stream-json`.
+Code streams the Agent SDK's partial messages; Gemini CLI uses `stream-json`.
 The Codex adapter emits completed message items and uses native deltas for
 progress, so it conservatively advertises `textStreaming: false`. Quiet native reasoning is observable
 only when the CLI emits an event. A provider that returns JSON instead of SSE

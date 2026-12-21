@@ -193,3 +193,42 @@ Choices made on top of that:
 - Containment compares canonical paths case-sensitively. On a case-insensitive
   filesystem a differently cased path that resolves to the same directory is
   only accepted if `realpath` returns the canonical case.
+
+## Claude Agent SDK packaging and pin (slice 06)
+
+README open question 3 was delegated to the slice; the recommended option was taken.
+
+- **Optional peer dependency, exactly `0.3.282`**, like `@huggingface/transformers`.
+  The adapter resolves it at call time with `import.meta.resolve`, checks the
+  installed `package.json` version and fails closed with `CLI_UPGRADE_REQUIRED`
+  otherwise. It is not a dependency or devDependency: the Agent SDK's optional
+  platform packages carry a bundled Claude Code binary (about 240 MB for Linux
+  x64) that the adapter never runs, and its required peers (`@anthropic-ai/sdk`,
+  `@modelcontextprotocol/sdk`) would ride along for every user, Claude or not.
+  Types come from a narrow local interface of the 0.3.282 surface the adapter
+  uses, checked against that release's `sdk.d.ts` once by hand. Rejected: an
+  exact-pinned dependency (forces the bundle on everyone) and a devDependency
+  (pulls the bundled binary into CI's `npm ci`).
+- **Exact pin.** Probe 01 showed 0.3.353 changes argv and environment against the
+  same 2.1.282 binary. 0.3.282 is the release paired with 2.1.282 and needs no
+  delivery overrides. Moving it is a requalification.
+- **Every mode now requires the exact 2.1.282 binary.** The old text mode accepted
+  any version whose `--help` listed the restricted flags; that check was a
+  `claude -p` flag check and was deleted with it. The SDK's argv is only qualified
+  against 2.1.282.
+- **No `accountStamp()` for Claude.** Slice 04's hook stamps Codex from
+  `auth.json` metadata. The Claude equivalent would stat `.credentials.json`, and
+  on macOS the credential lives in the keychain, so the stamp would not hold. The
+  brief limits account reads to `claude auth status --json` and SDK
+  initialization. Discovery's TTL and `--refresh` still apply.
+- **Process group and interrupt.** The adapter supplies `spawnClaudeCodeProcess`
+  with `detached: true`; proposal interrupts and cancellation kill the group at
+  once (SIGTERM, SIGKILL after 1 s), skipping the SDK's stdin-EOF grace. Message
+  parsing stops at the interrupt.
+- **No `canUseTool`.** Setting it makes the SDK add `--permission-prompt-tool
+  stdio`, which probe 01 did not qualify. Without it, `permissionMode: "dontAsk"`
+  and `permissionPrompts: "none"` stay the qualified argv.
+- **Desktop.** The desktop companion hosts providers in-process from
+  `@agenticdriver/sdk` and does not install the peer, so a Claude connection there
+  reports `CLI_UPGRADE_REQUIRED` until the peer is added to its package. Left
+  for the user to decide (bundle size, the bundled-binary omission).
