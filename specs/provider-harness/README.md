@@ -15,7 +15,8 @@ Usage monitoring is out of scope: Usagestat owns it.
 Status (2026-12-21): slice 02's probe has answered its question. Pre-execution denial
 over ACP on agy 1.6.1 holds **through the owned hooks**; the strict-settings layer is
 unverified, and two checks move to 08. Slice 01's answer is **yes on the Claude Max
-subscription**; API-key mode is pending. 03 and 04 have not started. Base: `origin/main` `b64bac5`,
+subscription**; API-key mode is pending. 04 has landed on this branch; its fresh
+device sign-in is pending a person. 03 has not started. Base: `origin/main` `b64bac5`,
 worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
 `spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93 commits
 behind main and holds unrelated uncommitted work.
@@ -57,6 +58,32 @@ Slice 08 must:
 `config/hooks.json` was not tested under a prompt. The keyring reuse was authorized for
 this probe only.
 
+**Slice 04 state (landed; one real check pending).** The setup method contract is
+in `src/setup-types.ts` and `src/provider-setup.ts`. `codexDeviceMethod` in
+`src/providers/codex-sign-in.ts` is the first `SetupMethod`. Snapshots are
+`version: 2`. The interaction union is `device-code` | `browser-code { url }`, and
+the write-only `submit { id, code }` action hands a code to the method exactly once.
+The protocol, all four clients and the shared panel carry it, with a shared fixture
+at `protocol/fixtures/provider-setup.json`. Codex `clientInfo` reports the package
+version. Discovery re-probes when `auth.json` appears, changes mtime or disappears.
+Findings are in `docs/validation/provider-harness-04-2026-12-21.md`.
+- The existing-sign-in check passed on Prometheus: `gpt-6-luna` at medium
+  reasoning summarised an email thread through the new contract code.
+- **Pending (needs a person):** the fresh Codex device sign-in into a new private
+  profile, the `gpt-6-luna` run on it, and the external `codex logout` on that new
+  profile showing in `status`. The note lists the exact steps.
+- For 05 and 08: a new method implements `SetupMethod` (`id`, `kind`,
+  `interaction`, optional `browserOrigins` and a `lifetimeMs` of at most 15
+  minutes) and is registered in the `methods` list in `provider-setup.ts`. Its
+  definition entry must match: a seam test checks that advertised sign-in methods
+  and registered methods are identical. A `browser-code` method awaits
+  `context.code()`. `ProviderSetupConfigSchema` is still Codex-shaped, so 05 must
+  widen it for `claude-code`. The panel also still offers sign-in methods only for
+  `kind === "codex"`.
+- `npm run test:package` fails under npm 12, before any SDK code runs: `npm pack
+  --json` now returns an object. It passes with npm 11 (Node 24.14.1). This predates
+  the slice.
+
 **Slice 01 state.** The probe is `scripts/probes/claude-agent-sdk.ts`. Findings are in
 `docs/validation/claude-agent-sdk-probe-2026-12-21.md`.
 - **Subscription billing: yes.** The user approved using the `prometheus-claude`
@@ -92,7 +119,8 @@ Findings for 06:
 - Drop `CLAUDE_CODE_ENTRYPOINT`, which is undocumented, for
   `CLAUDE_AGENT_SDK_CLIENT_APP`.
 
-Pick up at **slices 03 and 04**, which are independent; 05 follows 04. 06 has its
+Pick up at **slice 03**, and at **05**, which now has 04's contract. Finish 04's
+pending fresh sign-in with the user when they are available. 06 has its
 parity "yes" for subscription billing. Its API-billing verification waits on 01's
 pending API-key run. 08 can start
 once 04 lands. 01 and 02 are probes
@@ -118,7 +146,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md) (subscription: yes; API-key mode pending; [findings](../../docs/validation/claude-agent-sdk-probe-2026-12-21.md))
 - [x] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md) (probe answered — denial holds through the owned hooks: [findings](../../docs/validation/antigravity-acp-probe-2026-12-21.md); fresh-profile login and settings-layer enforcement move to 08)
 - [ ] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md)
-- [ ] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md)
+- [x] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md) (contract, clients and panel landed; existing-sign-in run passed: [findings](../../docs/validation/provider-harness-04-2026-12-21.md); fresh device sign-in and external-logout check pending a person)
 - [ ] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md)
 - [ ] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md)
 - [ ] 07 Claude workspace mode — [slice](slices/07-claude-workspace.md)
