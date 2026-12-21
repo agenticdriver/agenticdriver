@@ -317,3 +317,9 @@ These came from the drafts, not from the user:
    `@huggingface/transformers`) or an exact-pinned dependency?
 4. Answered 2026-12-21: leave the `sdk-roadmap` remote-access cleanup uncommitted and
    out of this plan. Main superseded it with optional Better Auth/AuthYard (#67).
+5. Codex command escalations in workspace mode (found reviewing 03). The SDK can
+   check an escalation's working directory and requested paths, but not what its shell
+   text does, and an approved escalation runs outside Codex's sandbox. Keep relaying
+   them to the app (documented in `docs/native-tools.md`), or decline every command
+   escalation without relaying so a workspace run never leaves the sandbox? Slices 07
+   and 09 inherit the answer. The approve path has no real-run evidence yet.
