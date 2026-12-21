@@ -104,8 +104,8 @@ npm install --save-exact --omit=optional @anthropic-ai/claude-agent-sdk@0.3.282
 
 `--omit=optional` skips the Agent SDK's bundled Claude Code binary, which this
 adapter never runs. Without the peer, or with another version, discovery reports
-`CLI_UPGRADE_REQUIRED` and runs fail with that code before any native process
-starts. The SDK release is paired with the Claude Code **2.1.282** binary: other
+`CLI_UPGRADE_REQUIRED` and runs fail with that code before any Agent SDK session
+starts or any prompt is sent (the binary's version and sign-in checks still run). The SDK release is paired with the Claude Code **2.1.282** binary: other
 releases change the native arguments and environment even against the same
 binary, so the pin is exact and moves only after requalification.
 
