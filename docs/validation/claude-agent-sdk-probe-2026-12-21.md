@@ -55,7 +55,7 @@ deferred by the user to another day. They are not passed.
   probe directory on Prometheus, outside the repository's dependencies, so no bundled
   binary existed. The current latest, **0.3.353**, was also tried; see compatibility
   below.
-- **Probe:** [`scripts/probes/claude-agent-sdk.ts`](../../scripts/probes/claude-agent-sdk.ts),
+- **Probe:** `scripts/probes/claude-agent-sdk.ts` (deleted by slice 06 once its owner passed; last version at commit `3543fe9`),
   run under plain Node type stripping. Its production environment, API-home and bridge
   modules came from this branch's `npm run build` output (`dist/`).
 - **Billing mode (API-mode runs; the subscription run is described below):** API-key route (`--billing api`).

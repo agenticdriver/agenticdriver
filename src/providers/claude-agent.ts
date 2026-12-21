@@ -46,7 +46,10 @@ interface AgentQuery extends AsyncIterable<Message> {
   close(): void;
 }
 interface AgentSdk {
-  query(input: { prompt: AsyncIterable<unknown>; options: unknown }): AgentQuery;
+  query(input: {
+    prompt: AsyncIterable<unknown>;
+    options: unknown;
+  }): AgentQuery;
 }
 
 let loading: Promise<AgentSdk> | undefined;
@@ -109,14 +112,17 @@ export function claudeCode(
     throw new Error("The CLI account directory must be absolute.");
   const binary = options.binary ?? "claude";
   const env = cliEnvironment();
-  if (options.accountDirectory) env.CLAUDE_CONFIG_DIR = options.accountDirectory;
+  if (options.accountDirectory)
+    env.CLAUDE_CONFIG_DIR = options.accountDirectory;
   const checkVersion = async (
     signal: AbortSignal,
     cwd: string | undefined,
     runtimeEnv: NodeJS.ProcessEnv,
   ) => {
     const version = await runProcess(binary, ["--version"], {
-      env: apiMode ? { ...runtimeEnv, ANTHROPIC_API_KEY: undefined } : runtimeEnv,
+      env: apiMode
+        ? { ...runtimeEnv, ANTHROPIC_API_KEY: undefined }
+        : runtimeEnv,
       cwd,
       signal,
     });
@@ -129,12 +135,14 @@ export function claudeCode(
   };
   let checked: Promise<unknown> | undefined;
   const preflight = () =>
-    (checked ??= checkVersion(AbortSignal.timeout(10_000), undefined, env).catch(
-      (error) => {
-        checked = undefined;
-        throw error;
-      },
-    ));
+    (checked ??= checkVersion(
+      AbortSignal.timeout(10_000),
+      undefined,
+      env,
+    ).catch((error) => {
+      checked = undefined;
+      throw error;
+    }));
   const authStatus = async (
     cwd: string,
     runtimeEnv: NodeJS.ProcessEnv,
@@ -364,7 +372,9 @@ function startSession(
     }
   };
   let release!: (text: string | undefined) => void;
-  const gate = new Promise<string | undefined>((resolve) => (release = resolve));
+  const gate = new Promise<string | undefined>(
+    (resolve) => (release = resolve),
+  );
   let done!: () => void;
   const finished = new Promise<void>((resolve) => (done = resolve));
   const stop = (error?: DriverError) => {
@@ -606,7 +616,10 @@ async function claudeCatalog(
       models.add(row.value);
       if (row.resolvedModel) models.add(row.resolvedModel);
     }
-    return { models: [...models].slice(0, 1000), complete: models.size <= 1000 };
+    return {
+      models: [...models].slice(0, 1000),
+      complete: models.size <= 1000,
+    };
   } finally {
     settings.signal.removeEventListener("abort", cancel);
     session.stop();

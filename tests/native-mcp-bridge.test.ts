@@ -4,7 +4,8 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nativeMcpBridge } from "../src/providers/native-mcp-bridge.js";
-import { codex, claudeCode } from "../src/providers/local-cli.js";
+import { codex } from "../src/providers/local-cli.js";
+import { claudeCode } from "../src/providers/claude-agent.js";
 import { HostProviderConfigSchema } from "../src/provider-config.js";
 import type { DriverError } from "../src/errors.js";
 

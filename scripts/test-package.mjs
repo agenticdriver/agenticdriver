@@ -52,6 +52,8 @@ try {
    assert(!('DeterministicEmbeddingAdapter' in retrieval));
    assert.equal(typeof retrieval.LocalEmbeddingAdapter, 'function');
    assert.throws(() => createRequire(import.meta.url).resolve('@huggingface/transformers'), {code:'MODULE_NOT_FOUND'});
+   assert.throws(() => createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk'), {code:'MODULE_NOT_FOUND'});
+   assert.equal(typeof providers.claudeCode, 'function');
    assert(providerPanelHtml().includes('agenticdriver-providers'));
    assert.deepEqual(validateHostConfig({version:1,providers:[]}).providers,[]);
    await assert.rejects(import('@agenticdriver/sdk/provider-conformance'),{code:'ERR_PACKAGE_PATH_NOT_EXPORTED'});

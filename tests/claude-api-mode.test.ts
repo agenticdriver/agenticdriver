@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { claudeCode } from "../src/providers/local-cli.js";
+import { claudeCode } from "../src/providers/claude-agent.js";
 import { HostProviderConfigSchema } from "../src/provider-config.js";
 import { configuredDriver, validateHostConfig } from "../src/host.js";
 import { managedHost } from "../src/management.js";

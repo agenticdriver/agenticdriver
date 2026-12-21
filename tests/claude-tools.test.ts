@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  claudeCode,
   claudeToolHistory,
-  createCliStream,
-} from "../src/providers/local-cli.js";
+  createClaudeStream,
+} from "../src/providers/claude-agent.js";
 import { nativeMcpBridge } from "../src/providers/native-mcp-bridge.js";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -67,55 +68,49 @@ test("Claude tool proposals need matched owned MCP confirmation and reject nativ
     fail() {},
   });
   try {
-    const stream = createCliStream("claude-code", context, bridge);
-    stream.accept(
-      JSON.stringify({
-        type: "system",
-        subtype: "init",
-        tools: [`mcp__${bridge.name}__read_release`],
-        mcp_servers: [{ name: bridge.name, status: "connected" }],
-      }),
-    );
+    const stream = createClaudeStream(context, bridge);
+    stream.accept({
+      type: "system",
+      subtype: "init",
+      tools: [`mcp__${bridge.name}__read_release`],
+      mcp_servers: [{ name: bridge.name, status: "connected" }],
+    });
     assert.throws(
       () =>
-        stream.accept(
-          JSON.stringify({
-            type: "assistant",
-            message: {
-              content: [
-                {
-                  type: "tool_use",
-                  id: "bad",
-                  name: "Bash",
-                  input: { command: "ls" },
-                },
-              ],
-            },
-          }),
-        ),
+        stream.accept({
+          type: "assistant",
+          message: {
+            content: [
+              {
+                type: "tool_use",
+                id: "bad",
+                name: "Bash",
+                input: { command: "ls" },
+              },
+            ],
+          },
+        }),
       { code: "CLI_POLICY_VIOLATION" },
     );
-    stream.accept(
-      JSON.stringify({
-        type: "assistant",
-        message: {
-          content: [
-            {
-              type: "tool_use",
-              id: "native-call",
-              name: `mcp__${bridge.name}__read_release`,
-              input: { revision: "rc3" },
-            },
-          ],
-          usage: {
-            input_tokens: 10,
-            output_tokens: 4,
-            cache_read_input_tokens: 0,
-            cache_creation_input_tokens: 0,
+    stream.accept({
+      type: "assistant",
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: "native-call",
+            name: `mcp__${bridge.name}__read_release`,
+            input: { revision: "rc3" },
           },
+        ],
+        usage: {
+          input_tokens: 10,
+          output_tokens: 4,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 0,
         },
-      }),
-    );
+      },
+    });
     assert.equal(interrupted, false);
     assert.throws(() => bridge.finish(), { code: "CLI_POLICY_VIOLATION" });
     const manifest = JSON.parse(await readFile(bridge.config.args[1]!, "utf8"));
@@ -174,37 +169,30 @@ test("Claude refuses missing or widened native initialization inventory", async 
   try {
     const expected = `mcp__${bridge.name}__selected`;
     for (const tools of [[], [expected, "Bash"], [expected, expected]]) {
-      const stream = createCliStream("claude-code", context, bridge);
+      const stream = createClaudeStream(context, bridge);
       assert.throws(
         () =>
-          stream.accept(
-            JSON.stringify({
-              type: "system",
-              subtype: "init",
-              tools,
-              mcp_servers: [{ name: bridge.name, status: "connected" }],
-            }),
-          ),
+          stream.accept({
+            type: "system",
+            subtype: "init",
+            tools,
+            mcp_servers: [{ name: bridge.name, status: "connected" }],
+          }),
         { code: "CLI_POLICY_VIOLATION" },
       );
     }
-    const missing = createCliStream("claude-code", context, bridge);
+    const missing = createClaudeStream(context, bridge);
     assert.throws(
-      () =>
-        missing.accept(
-          JSON.stringify({ type: "assistant", message: { content: [] } }),
-        ),
+      () => missing.accept({ type: "assistant", message: { content: [] } }),
       { code: "CLI_POLICY_VIOLATION" },
     );
-    const permission = createCliStream("claude-code", context, bridge);
+    const permission = createClaudeStream(context, bridge);
     assert.throws(
       () =>
-        permission.accept(
-          JSON.stringify({
-            type: "control_request",
-            request: { subtype: "can_use_tool", tool_name: "Bash" },
-          }),
-        ),
+        permission.accept({
+          type: "control_request",
+          request: { subtype: "can_use_tool", tool_name: "Bash" },
+        }),
       { code: "CLI_POLICY_VIOLATION" },
     );
   } finally {
@@ -276,4 +264,124 @@ test("a requested interruption after a parser failure cannot replace that failur
   );
   await assert.rejects(operation, (error) => error === policy);
   assert.equal(interrupt.signal.reason, expected);
+});
+
+test("Claude text mode requires an empty native inventory before any output", () => {
+  for (const init of [
+    { tools: ["Bash"], mcp_servers: [] },
+    { tools: [], mcp_servers: [{ name: "inherited", status: "connected" }] },
+  ]) {
+    const stream = createClaudeStream(context);
+    assert.throws(
+      () => stream.accept({ type: "system", subtype: "init", ...init }),
+      { code: "CLI_POLICY_VIOLATION" },
+    );
+  }
+  const early = createClaudeStream(context);
+  assert.throws(
+    () => early.accept({ type: "assistant", message: { content: [] } }),
+    { code: "CLI_POLICY_VIOLATION" },
+  );
+  let emitted = "";
+  const stream = createClaudeStream({
+    ...context,
+    emitText: (t) => (emitted += t),
+  });
+  stream.accept({
+    type: "system",
+    subtype: "init",
+    tools: [],
+    mcp_servers: [],
+  });
+  stream.accept({
+    type: "assistant",
+    message: { content: [{ type: "text", text: "Two findings." }] },
+  });
+  stream.accept({
+    type: "result",
+    is_error: false,
+    result: "Two findings.",
+    total_cost_usd: 0.001,
+    usage: {
+      input_tokens: 5,
+      output_tokens: 3,
+      cache_read_input_tokens: 2,
+      cache_creation_input_tokens: 0,
+    },
+  });
+  assert.equal(emitted, "Two findings.");
+  assert.deepEqual(stream.finish(), {
+    text: "Two findings.",
+    usage: {
+      inputTokens: 7,
+      outputTokens: 3,
+      cachedInputTokens: 2,
+      apiEquivalentCostUsd: 0.001,
+    },
+  });
+});
+
+test("a tool result reaching the parser before the proposal interrupt is a policy violation", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "claude-tools-result-"));
+  const bridge = await nativeMcpBridge({
+    directory,
+    tools: [
+      {
+        name: "selected",
+        description: "Selected application operation",
+        inputSchema: { type: "object" },
+      },
+    ],
+    interrupt() {},
+    fail() {},
+  });
+  try {
+    const stream = createClaudeStream(context, bridge);
+    stream.accept({
+      type: "system",
+      subtype: "init",
+      tools: [`mcp__${bridge.name}__selected`],
+      mcp_servers: [{ name: bridge.name, status: "connected" }],
+    });
+    assert.throws(
+      () =>
+        stream.accept({
+          type: "user",
+          message: {
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "native-call",
+                content: "ok",
+              },
+            ],
+          },
+        }),
+      { code: "CLI_POLICY_VIOLATION" },
+    );
+  } finally {
+    await bridge.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("every Claude mode refuses a runtime other than the qualified 2.1.282 binary", async () => {
+  // A generic executable that reports its own version; no model or CLI is substituted.
+  const provider = claudeCode({ binary: process.execPath });
+  const inspected = await provider.inspect!({
+    signal: new AbortController().signal,
+  });
+  assert.equal(inspected.code, "CLI_UPGRADE_REQUIRED");
+  await assert.rejects(
+    provider.complete(
+      {
+        model: "claude-haiku-4-5-20251001",
+        messages: [{ role: "user", content: "Summarise the selected notes." }],
+        tools: [],
+        maxOutputTokens: 128,
+      },
+      context,
+    ),
+    { code: "CLI_UPGRADE_REQUIRED" },
+  );
 });
