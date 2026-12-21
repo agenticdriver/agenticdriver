@@ -2,6 +2,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
+import { SDK_VERSION } from "../sdk-version.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
 
 export interface NativeSignInAccount {
@@ -121,7 +122,10 @@ export async function codexDeviceSignIn(options: {
             id: 1,
             method: "initialize",
             params: {
-              clientInfo: { name: "agenticdriver_setup", version: "0.1.0" },
+              clientInfo: {
+                name: "agenticdriver_setup",
+                version: SDK_VERSION,
+              },
             },
           });
         },

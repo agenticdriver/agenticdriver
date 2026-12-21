@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
+import { SDK_VERSION } from "../sdk-version.js";
 import type {
   ProviderAdapter,
   ProviderTurn,
@@ -127,7 +128,7 @@ async function inspectModels(
           id: requestId,
           method: "initialize",
           params: {
-            clientInfo: { name: "agenticdriver_catalog", version: "0.1.0" },
+            clientInfo: { name: "agenticdriver_catalog", version: SDK_VERSION },
           },
         });
       },
@@ -381,7 +382,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                   send = (value) => write(JSON.stringify(value) + "\n");
                   end = close;
                   rpc(1, "initialize", {
-                    clientInfo: { name: "agenticdriver", version: "0.1.0" },
+                    clientInfo: { name: "agenticdriver", version: SDK_VERSION },
                     capabilities: { experimentalApi: true },
                   });
                 },
