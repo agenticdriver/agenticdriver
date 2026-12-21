@@ -12,15 +12,49 @@ Usage monitoring is out of scope: Usagestat owns it.
 
 ## Next Agent Prompt
 
-Status (2026-12-21): slice 02's probe has answered its question. Pre-execution denial
-over ACP on agy 1.6.1 holds **through the owned hooks**; the strict-settings layer is
-unverified, and two checks move to 08. Slice 01's answer is **yes on the Claude Max
-subscription**; API-key mode is pending. 04 has landed on this branch; its fresh
-device sign-in is pending a person. 03 has landed on this branch with its real
-check passed on Prometheus. Base: `origin/main` `b64bac5`,
-worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
-`spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93 commits
-behind main and holds unrelated uncommitted work.
+Status (2026-12-21): **06 has landed on this branch**: Claude runs through the
+Claude Agent SDK and `claude -p` is deleted. Its subscription gate passed on
+Prometheus; API-key billing is pending. 03 and 04 have landed (04's fresh device
+sign-in is pending a person). Slice 02's probe answered yes through the owned
+hooks; slice 01 answered yes on the Claude Max subscription. Base: `origin/main`
+`b64bac5`, worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
+`spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93
+commits behind main and holds unrelated uncommitted work.
+
+**Slice 06 state (landed; API-key billing pending).** The sole Claude owner is
+`src/providers/claude-agent.ts`.
+- The Agent SDK is an optional peer pinned to exactly `0.3.282` (open question 3,
+  delegated; reasons in [choices.md](choices.md)). It is resolved at call time;
+  a missing or different peer reports `CLI_UPGRADE_REQUIRED`. It is not a
+  devDependency, so `npm run check` never loads it: the real check does.
+- Every Claude mode now requires the exact `2.1.282 (Claude Code)` binary; the old
+  `--help` flag checks are gone.
+- The owner runs probe 01's options verbatim, spawns detached and kills the group
+  on a proposal or cancel, and proves the inventory before dispatch
+  (`initializationResult`, `mcpServerStatus` after `pending`,
+  `getContextUsage`, `supportedCommands`) as well as at `system/init` (now also in
+  text mode). Parsing stops at the proposal interrupt.
+- Discovery: `claude auth status --json` plus the SDK initialization catalog.
+  `claude-catalog.ts` is deleted. No `accountStamp()` for Claude (it would stat
+  `.credentials.json`).
+- `local-cli.ts` keeps Gemini CLI, the `codex()` factory and the shared option
+  types. The orphaned Codex exec branches went with the Claude ones. The slice 01
+  probe script is deleted (last version at `3543fe9`).
+- Real check: `docs/validation/provider-harness-06-2026-12-21.md` and
+  `scripts/qualify-claude-agent.mjs`. Status with no prompt, literature,
+  continuation, proposal approved and denied, cancellation with no survivor, and
+  the three `test:real` cases, on the gate pack and again on the final pack.
+- **Pending:** API-key billing on the new owner (no key; the user deferred it).
+  To finish: the user supplies a key through `request_secret`, a separate unit
+  configures a `claude-code` provider with `apiKeyRef`, and
+  `qualify-claude-agent.mjs` runs against it.
+- **Needs the user:** the desktop companion hosts providers in-process and does
+  not install the peer, so Claude there reports `CLI_UPGRADE_REQUIRED` until the
+  peer is added to `apps/desktop/package.json` (with `--omit=optional` handling
+  for the bundled binary).
+- For 07: build Claude workspace mode in `claude-agent.ts`. `canUseTool` is the
+  natural `requestPermission` caller, but setting it adds
+  `--permission-prompt-tool stdio` to argv, which needs qualifying on 2.1.282.
 
 **Slice 02 state (probe answered).** The probe is `scripts/probes/antigravity-acp.ts`. Findings
 are in `docs/validation/antigravity-acp-probe-2026-12-21.md`.
@@ -118,7 +152,7 @@ Findings are in `docs/validation/provider-harness-04-2026-12-21.md`.
   --json` now returns an object. It passes with npm 11 (Node 24.14.1). This predates
   the slice.
 
-**Slice 01 state.** The probe is `scripts/probes/claude-agent-sdk.ts`. Findings are in
+**Slice 01 state.** The probe was `scripts/probes/claude-agent-sdk.ts` (deleted by 06). Findings are in
 `docs/validation/claude-agent-sdk-probe-2026-12-21.md`.
 - **Subscription billing: yes.** The user approved using the `prometheus-claude`
   account, Prometheus's default `~/.claude` (claude.ai, Max). On it, SDK **0.3.282**
@@ -132,32 +166,12 @@ Findings are in `docs/validation/provider-harness-04-2026-12-21.md`.
   initialization, and was unchanged afterwards.
 - **API-key billing: pending**, deferred by the user. Only its zero-prompt checks ran;
   no key exists in any store.
-- To finish it: the user supplies a key through `request_secret` and chooses either
-  piping it to Prometheus over SSH stdin (`--api-key-file /dev/stdin`) or a local run
-  on the same-SHA binary.
+- To finish it: see slice 06's pending API-key step (the probe was folded into
+  06's owner and deleted).
 
-Findings for 06:
-- Pin the SDK exactly. Argv and environment drift between releases against the same
-  binary. 0.3.282 is the release paired with 2.1.282. 0.3.353 needs
-  `settingsDelivery`/`mcpServersDelivery: "argv"` and injects two more environment
-  names. This is input to open question 3.
-- Supply a detached `spawnClaudeCodeProcess` and kill the process group. The SDK's
-  default spawn shares the parent's group, and a descendant can outlive `close()`.
-- Keep the `system/init` tools check, and wait for owned MCP servers to leave
-  `pending` before checking for `connected`.
-- Stop parsing at the bridge interrupt. Claude Code then emits an error tool result
-  ("Connection closed") for the killed helper's call, which must not be read as an MCP
-  answer.
-- The model can falsely claim an effect ("Saved to …"). Never surface prose as evidence
-  that something happened.
-- Drop `CLAUDE_CODE_ENTRYPOINT`, which is undocumented, for
-  `CLAUDE_AGENT_SDK_CLIENT_APP`.
-
-Pick up at **05**, which now has 04's contract, or at **08**, which can start now
-that 04 has landed. 07 and 09 build on 03's relay once 06 and 08 land. Finish
-04's pending fresh sign-in with the user when they are available. 06 has its
-parity "yes" for subscription billing. Its API-billing verification waits on 01's
-pending API-key run.
+Pick up at **05** (Claude sign-in, on 04's contract), **07** (Claude workspace,
+now that 03 and 06 have landed) or **08** (ACP adapter). Finish 04's pending
+fresh sign-in and 06's API-key run with the user when they are available.
 
 The `sdk-roadmap` checkout's uncommitted remote-access cleanup was dropped from this
 plan (open question 4, answered 2026-12-21): main superseded it by making Better
@@ -179,7 +193,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md) (relay, containment, Codex workspace mode, protocol and clients landed; real check passed: [findings](../../docs/validation/provider-harness-03-2026-12-21.md); file-change/permission approvals and paired-connection workspace grants not exercised or not in scope)
 - [x] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md) (contract, clients and panel landed; existing-sign-in run passed: [findings](../../docs/validation/provider-harness-04-2026-12-21.md); fresh device sign-in and external-logout check pending a person)
 - [ ] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md)
-- [ ] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md)
+- [x] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md) (Agent SDK owner landed, `claude -p` deleted; subscription check passed: [findings](../../docs/validation/provider-harness-06-2026-12-21.md); API-key billing pending; Claude sign-in is slice 05; desktop peer packaging needs the user)
 - [ ] 07 Claude workspace mode — [slice](slices/07-claude-workspace.md)
 - [ ] 08 Generic ACP adapter and Antigravity cutover (deletes old Antigravity adapter) — [slice](slices/08-acp-adapter-antigravity-cutover.md)
 - [ ] 09 ACP workspace mode — [slice](slices/09-acp-workspace.md)
@@ -239,7 +253,7 @@ Rationale, rejected alternatives and the T3 Code research are in [choices.md](ch
    `submit { id, code }`. Defined in 04; reused by 05 and 08.
 4. **Execution owner per vendor** — Codex: `codex-app-server.ts`. Claude: the Agent SDK
    owner from 06. ACP agents: the ACP adapter from 08 plus data-only registry entries.
-   Gemini CLI: what remains of `local-cli.ts`.
+   Gemini CLI: what remains of `local-cli.ts`. Claude: `claude-agent.ts`.
 
 ## Single-owner invariants (every pass inherits these)
 
@@ -313,8 +327,8 @@ These came from the drafts, not from the user:
    relays the claude.ai one-time code into the binary's stdin for remote hosts the user
    owns (as T3 Code does). Accept that boundary, or restrict Claude sign-in to a local
    terminal on the host?
-3. Ship the Agent SDK as an optional peer dependency (recommended, like
-   `@huggingface/transformers`) or an exact-pinned dependency?
+3. Answered by slice 06 (delegated): the Agent SDK ships as an optional peer
+   dependency pinned to exactly 0.3.282. See [choices.md](choices.md).
 4. Answered 2026-12-21: leave the `sdk-roadmap` remote-access cleanup uncommitted and
    out of this plan. Main superseded it with optional Better Auth/AuthYard (#67).
 5. Codex command escalations in workspace mode (found reviewing 03). The SDK can

@@ -2,11 +2,12 @@
 
 Development source supports qualified opt-in application tools with **Codex CLI
 0.157.0 on Linux x64**. An unreleased **Claude Code 2.1.282 Linux x64**
-implementation uses the same contract and passed a real application run through
-its explicit API-key mode. The selected subscription profile remains signed out.
-The registry's original SDK 0.1.0 predates this feature. Native tools remain disabled by default.
-See the [Claude readiness evidence](validation/claude-tools-2026-11-05.md) for
-the separate subscription blocker, controls and API-mode application acceptance.
+implementation, driven through the Claude Agent SDK, uses the same contract. It
+passed a real proposal run on a Claude Max subscription, approved and denied
+([Agent SDK cutover check](validation/provider-harness-06-2026-12-21.md)). Its
+API-key mode has not run on the Agent SDK yet; the replaced `claude -p` owner
+passed one ([Claude readiness evidence](validation/claude-tools-2026-11-05.md)). The
+registry's original SDK 0.1.0 predates this feature. Native tools remain disabled by default.
 
 ```ts
 import { codex } from "@agenticdriver/sdk/providers";
