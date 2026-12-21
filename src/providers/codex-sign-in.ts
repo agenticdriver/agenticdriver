@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
 import { SDK_VERSION } from "../sdk-version.js";
+import type { SetupMethod } from "../setup-types.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
 
 export interface NativeSignInAccount {
@@ -223,3 +224,11 @@ export async function codexDeviceSignIn(options: {
   }
   return verified ?? invalid();
 }
+
+/** The first method on the setup contract: ChatGPT device-code sign-in. */
+export const codexDeviceMethod: SetupMethod = {
+  id: "codex-device",
+  kind: "codex",
+  interaction: "device-code",
+  signIn: codexDeviceSignIn,
+};

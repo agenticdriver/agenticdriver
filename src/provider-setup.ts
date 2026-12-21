@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { DriverError } from "./errors.js";
+import { DriverError, abortable } from "./errors.js";
 import type {
   ManagementSnapshot,
   ProviderManagement,
 } from "./management-types.js";
-import { codexDeviceSignIn } from "./providers/codex-sign-in.js";
+import { codexDeviceMethod } from "./providers/codex-sign-in.js";
 import {
+  ProviderSetupInteractionSchema,
   ProviderSetupRequestSchema,
   type ProviderSetup,
   type ProviderSetupAttempt,
   type ProviderSetupConfig,
+  type ProviderSetupInteraction,
+  type SetupMethod,
 } from "./setup-types.js";
 
 const messages: Record<string, string> = {
@@ -35,10 +38,12 @@ const messages: Record<string, string> = {
     "The provider could not be saved. Refresh host settings before retrying.",
   SETUP_EXPIRED: "This sign-in attempt expired. Start a new attempt.",
 };
+const lifetimeLimit = 15 * 60_000;
 const terminal = (entry: Entry) =>
   ["succeeded", "failed", "cancelled", "expired"].includes(entry.public.phase);
 interface Entry {
   public: ProviderSetupAttempt;
+  method: SetupMethod;
   owner: string;
   provider: ProviderSetupConfig;
   directory: string;
@@ -46,7 +51,18 @@ interface Entry {
   nativeDone: Promise<unknown>;
   queue: Promise<unknown>;
   published: boolean;
+  /** One-shot hand-off of the submitted code to the method; the code is never stored. */
+  deliver?: (code: string) => void;
+  /** Set when the method emitted an interaction the contract does not allow. */
+  violation?: boolean;
   timer?: ReturnType<typeof setTimeout>;
+}
+function allowed(method: SetupMethod, value: ProviderSetupInteraction) {
+  if (value.type !== method.interaction) return false;
+  return (
+    value.type !== "browser-code" ||
+    (method.browserOrigins ?? []).includes(new URL(value.url).origin)
+  );
 }
 /** Host-owned setup state. Native processes never read or replace a shared account profile. */
 export async function providerSetup(options: {
@@ -55,7 +71,10 @@ export async function providerSetup(options: {
   configure: ProviderManagement["configure"];
   /** Pure configuration checks run before any native credential interaction. */
   preflight?(provider: ProviderSetupConfig, revision: string): Promise<void>;
+  /** Sign-in methods this host offers. Each ID must be advertised in `providerDefinitions`. */
+  methods?: readonly SetupMethod[];
 }): Promise<ProviderSetup> {
+  const methods = options.methods ?? [codexDeviceMethod];
   const root = join(options.directory, "provider-accounts");
   await mkdir(root, { recursive: true, mode: 0o700 });
   const info = await lstat(root);
@@ -81,7 +100,7 @@ export async function providerSetup(options: {
     return next;
   };
   const view = (selected: Entry[]) => ({
-    version: 1 as const,
+    version: 2 as const,
     attempts: selected.map((e) => structuredClone(e.public)),
   });
   const touch = (entry: Entry) => {
@@ -94,6 +113,7 @@ export async function providerSetup(options: {
   ) {
     if (terminal(entry)) return;
     entry.public.phase = phase;
+    delete entry.deliver;
     delete entry.public.interaction;
     delete entry.public.account;
     if (code)
@@ -125,6 +145,18 @@ export async function providerSetup(options: {
   ) {
     if (closed)
       throw new DriverError("SETUP_UNAVAILABLE", "The host is shutting down.");
+    const method = methods.find(
+      (m) => m.id === input.method && m.kind === input.provider.kind,
+    );
+    if (!method)
+      throw new DriverError(
+        "SETUP_METHOD_UNSUPPORTED",
+        "This host does not offer that sign-in method for this provider.",
+      );
+    const lifetime = Math.min(
+      method.lifetimeMs ?? lifetimeLimit,
+      lifetimeLimit,
+    );
     const config = options.snapshot();
     if (input.revision !== config.revision)
       throw new DriverError("CONFIG_CONFLICT", messages.CONFIG_CONFLICT!);
@@ -157,7 +189,7 @@ export async function providerSetup(options: {
     await options.preflight?.(input.provider, input.revision);
     if (closed)
       throw new DriverError("SETUP_UNAVAILABLE", "The host is shutting down.");
-    const directory = await mkdtemp(join(root, "codex-"));
+    const directory = await mkdtemp(join(root, `${method.kind}-`));
     const now = Date.now();
     const entry: Entry = {
       public: {
@@ -170,8 +202,9 @@ export async function providerSetup(options: {
         phase: "starting",
         createdAt: new Date(now).toISOString(),
         updatedAt: new Date(now).toISOString(),
-        expiresAt: new Date(now + 15 * 60_000).toISOString(),
+        expiresAt: new Date(now + lifetime).toISOString(),
       },
+      method,
       owner: caller,
       provider: structuredClone(input.provider),
       directory,
@@ -186,20 +219,32 @@ export async function providerSetup(options: {
       void serialize(entry, () =>
         finish(entry, "expired", "SETUP_EXPIRED"),
       ).catch(() => {});
-    }, 15 * 60_000);
+    }, lifetime);
     entry.timer.unref();
+    const submitted = new Promise<string>((resolve) => {
+      entry.deliver = resolve;
+    });
     const native = Promise.resolve().then(() =>
-      codexDeviceSignIn({
+      method.signIn({
         binary: input.provider.binary,
         accountDirectory: directory,
         signal: entry.abort.signal,
         interaction(value) {
-          if (!terminal(entry)) {
-            entry.public.phase = "waiting";
-            entry.public.interaction = value;
-            touch(entry);
+          if (terminal(entry)) return;
+          const parsed = ProviderSetupInteractionSchema.safeParse(value);
+          if (!parsed.success || !allowed(method, parsed.data)) {
+            entry.violation = true;
+            entry.abort.abort();
+            throw new DriverError(
+              "SETUP_PROTOCOL_ERROR",
+              messages.SETUP_PROTOCOL_ERROR!,
+            );
           }
+          entry.public.phase = "waiting";
+          entry.public.interaction = parsed.data;
+          touch(entry);
         },
+        code: () => abortable(submitted, entry.abort.signal),
         verifying() {
           if (!terminal(entry)) {
             entry.public.phase = "verifying";
@@ -224,8 +269,9 @@ export async function providerSetup(options: {
           }),
         (error) =>
           serialize(entry, async () => {
-            const code =
-              error instanceof DriverError && messages[error.code]
+            const code = entry.violation
+              ? "SETUP_PROTOCOL_ERROR"
+              : error instanceof DriverError && messages[error.code]
                 ? error.code
                 : "SETUP_FAILED";
             await finish(entry, "failed", code);
@@ -277,6 +323,24 @@ export async function providerSetup(options: {
           );
         if (request.action === "cancel") {
           await finish(entry, "cancelled");
+          return view([entry]);
+        }
+        if (request.action === "submit") {
+          const deliver = entry.deliver;
+          if (
+            entry.public.phase !== "waiting" ||
+            entry.public.interaction?.type !== "browser-code" ||
+            !deliver
+          )
+            throw new DriverError(
+              "SETUP_NOT_AWAITING_CODE",
+              "This sign-in attempt is not waiting for a code. Refresh its status.",
+            );
+          delete entry.deliver;
+          entry.public.phase = "verifying";
+          delete entry.public.interaction;
+          touch(entry);
+          deliver(request.code);
           return view([entry]);
         }
         if (entry.public.phase !== "ready")
