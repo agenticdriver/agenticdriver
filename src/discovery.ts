@@ -111,7 +111,7 @@ type Snapshot = Pick<ProviderInfo, "health" | "modelCatalog" | "connection">;
 export class ProviderDiscovery {
   private readonly cache = new WeakMap<
     ProviderAdapter,
-    { at: number; value: Snapshot }
+    { at: number; stamp?: string; value: Snapshot }
   >();
   private readonly pending = new WeakMap<ProviderAdapter, Promise<Snapshot>>();
   private readonly ttl: number;
@@ -135,15 +135,21 @@ export class ProviderDiscovery {
   ): Promise<ProviderInfo> {
     const cached = this.cache.get(provider);
     const age = cached ? Date.now() - cached.at : Infinity;
+    const stamp = await provider.accountStamp?.().catch(() => undefined);
+    // An external sign-in or sign-out makes the cached result stale.
+    const changed = cached !== undefined && cached.stamp !== stamp;
     let snapshot: Snapshot;
-    if (cached && age < Math.max(refresh ? 0 : this.ttl, this.minimum))
+    if (
+      cached &&
+      age < Math.max(refresh || changed ? 0 : this.ttl, this.minimum)
+    )
       snapshot = cached.value;
     else {
       let pending = this.pending.get(provider);
       if (!pending) {
         pending = this.probe(provider)
           .then((value) => {
-            this.cache.set(provider, { at: Date.now(), value });
+            this.cache.set(provider, { at: Date.now(), stamp, value });
             return value;
           })
           .finally(() => this.pending.delete(provider));

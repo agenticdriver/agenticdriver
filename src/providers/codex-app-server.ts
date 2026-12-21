@@ -1,5 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
@@ -196,6 +196,10 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
     );
   const env = cliEnvironment();
   if (options.accountDirectory) env.CODEX_HOME = options.accountDirectory;
+  const authFile = join(
+    env.CODEX_HOME ?? join(homedir(), ".codex"),
+    "auth.json",
+  );
   const check = async (
     signal: AbortSignal,
     cwd?: string,
@@ -229,6 +233,14 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
       },
       models: options.models,
       usageStatId: "codex",
+    },
+    // Existence and mtime only: `codex login`/`logout` rewrite or remove this file.
+    async accountStamp() {
+      try {
+        return `present:${(await stat(authFile)).mtimeMs}`;
+      } catch {
+        return "absent";
+      }
     },
     async inspect({ signal }) {
       const connection: ProviderConnectionMetadata = {

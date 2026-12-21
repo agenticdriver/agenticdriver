@@ -260,6 +260,8 @@ export interface ProviderAdapter {
   readonly usageSource?: UsageSource;
   /** Read-only, non-generation probe. Must honor cancellation and keep credentials private. */
   inspect?(context: { signal: AbortSignal }): Promise<ProviderInspection>;
+  /** Native account state from file metadata only, never contents. A change discards cached discovery. */
+  accountStamp?(): Promise<string>;
   complete(
     request: ProviderRequest,
     context: ProviderContext,
