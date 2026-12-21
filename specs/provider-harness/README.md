@@ -100,12 +100,10 @@ that can kill or reshape the Claude and ACP branches; 03 proves the shared permi
 relay on Codex, which is already signed in and pinned; 04 generalizes the setup
 contract on the existing Codex device sign-in.
 
-**Warning before 03/04:** the `sdk-roadmap` checkout's uncommitted remote-access
-cleanup (removing `pairing.ts`/Better Auth in favour of application-owned access)
-edits `src/authorization.ts`, `host.ts`, `server.ts`, `types.ts`, `driver.ts` and
-`protocol/host-config.schema.json` — the same files 03 and 04 change. Main still ships
-pairing and Better Auth. Resolve open question 4 before starting 03 or 04; 01 and 02
-are unaffected.
+The `sdk-roadmap` checkout's uncommitted remote-access cleanup was dropped from this
+plan (open question 4, answered 2026-12-21): main superseded it by making Better
+Auth/AuthYard an optional recipe (#67) and later upgraded that recipe. Leave that diff
+alone; 03 and 04 build on current main.
 
 Before any real-connection check, read `AGENTS.md`, `docs/real-connections.md` and
 `docs/validation/prometheus-real-2026-09-28.md`. Prometheus is authorized for Codex and
@@ -258,5 +256,5 @@ These came from the drafts, not from the user:
    terminal on the host?
 3. Ship the Agent SDK as an optional peer dependency (recommended, like
    `@huggingface/transformers`) or an exact-pinned dependency?
-4. Should the uncommitted `sdk-roadmap` remote-access cleanup be rebased and landed on
-   main before 03/04 (recommended), or dropped?
+4. Answered 2026-12-21: leave the `sdk-roadmap` remote-access cleanup uncommitted and
+   out of this plan. Main superseded it with optional Better Auth/AuthYard (#67).
