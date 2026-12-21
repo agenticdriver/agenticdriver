@@ -12,12 +12,28 @@ Usage monitoring is out of scope: Usagestat owns it.
 
 ## Next Agent Prompt
 
-Status (2026-12-21): spec written, no slice started. Base: `origin/main` `b64bac5`,
+Status (2026-12-21): slice 02 Phase A done, and its Phase B is blocked on account
+authorization. 01, 03 and 04 have not started. Base: `origin/main` `b64bac5`,
 worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
 `spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93 commits
 behind main and holds unrelated uncommitted work.
 
-Pick up at **slices 01, 02, 03 and 04** — they are independent. 01 and 02 are probes
+**Slice 02 state.** The probe is `scripts/probes/antigravity-acp.ts`. Findings are in
+`docs/validation/antigravity-acp-probe-2026-12-21.md`:
+- agy is **1.6.1**, so production's 1.5.1 pin refuses this host.
+- `agy acp --login` exists and is discoverable as the `terminal-login` auth method.
+- `--gemini-dir` alone does **not** isolate the account: agy reads the shared OS keyring
+  over `/run/user/UID/bus`.
+- ACP looks up hooks and settings under `<gemini-dir>/<app-data-dir>/`, not `config/`.
+  Hook firing is unproven.
+
+Phase B needs one of two user decisions: a fresh-profile Google login (which may
+overwrite the shared keyring entry), or authorized reuse of the existing keyring
+sign-in. It also needs an inexpensive 1.6.1 model choice and a decision on re-pinning
+or reinstalling 1.5.1. Then run `restricted --hooks-dir antigravity-acp`. That path,
+including `--include-default-customizations=false`, has not run yet.
+
+Pick up at **slices 01, 03 and 04** and 02 Phase B: they are independent. 01 and 02 are probes
 that can kill or reshape the Claude and ACP branches; 03 proves the shared permission
 relay on Codex, which is already signed in and pinned; 04 generalizes the setup
 contract on the existing Codex device sign-in.
@@ -40,7 +56,7 @@ Update this section before you end your pass: status, next pickup, and the check
 ### Checklist
 
 - [ ] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md)
-- [ ] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md)
+- [ ] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md) (Phase A done: [findings](../../docs/validation/antigravity-acp-probe-2026-12-21.md); Phase B awaits account authorization)
 - [ ] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md)
 - [ ] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md)
 - [ ] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md)
@@ -169,8 +185,9 @@ These came from the drafts, not from the user:
 
 ## Open questions for the user
 
-1. May slice 02/08 reuse the existing local Antigravity profile on your machine, as the
-   November qualification did? Which accounts may be used for Grok Build, Copilot and
+1. May slice 02/08 reuse the existing local Antigravity sign-in, as the November
+   qualification did? Phase A found it lives in the shared OS keyring, not the profile
+   directory, so a fresh-profile login may replace it. Which accounts may be used for Grok Build, Copilot and
    OpenCode? (Blocks 02's live part, 08–10.)
 2. Claude sign-in entry point. Anthropic forbids apps offering Claude.ai login. The
    plan puts a "sign in" action that runs the unmodified `claude auth login` in the
