@@ -12,14 +12,15 @@ Usage monitoring is out of scope: Usagestat owns it.
 
 ## Next Agent Prompt
 
-Status (2026-12-21): slice 02 is done. Its verdict is **yes**: pre-execution denial
-holds over ACP on agy 1.6.1. Slice 01 is partial and blocked on an API credential. 03
+Status (2026-12-21): slice 02's probe has answered its question. Pre-execution denial
+over ACP on agy 1.6.1 holds **through the owned hooks**; the strict-settings layer is
+unverified, and two checks move to 08. Slice 01 is partial and blocked on an API credential. 03
 and 04 have not started. Base: `origin/main` `b64bac5`,
 worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
 `spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93 commits
 behind main and holds unrelated uncommitted work.
 
-**Slice 02 state (done).** The probe is `scripts/probes/antigravity-acp.ts`. Findings
+**Slice 02 state (probe answered).** The probe is `scripts/probes/antigravity-acp.ts`. Findings
 are in `docs/validation/antigravity-acp-probe-2026-12-21.md`.
 
 Phase B ran on the installed agy **1.6.1**, as the user chose; the 1.5.1 baseline
@@ -28,17 +29,24 @@ was the user's existing keyring sign-in, reached through a read-only `xdg-dbus-p
 with a fresh `--gemini-dir` (user option B; no sign-in or sign-out).
 
 What it showed:
-- The owned hooks and rules fire under ACP from `<gemini-dir>/<app-data-dir>/hooks.json`.
-  They fire on the first prompt, not at `session/new`.
-- A blocked control turn with no text and `usage_update used: 0` came before
+- The owned hooks fire under ACP from `<gemini-dir>/<app-data-dir>/hooks.json`. They fire
+  on the first prompt, not at `session/new`.
+- `settings.json` is read, but its enforcement is unverified: every denial came from the
+  hook.
+- A blocked control turn with no text and no turn usage reported came before
   application content in every process.
 - The grounded email draft answered normally: 12,953 input / 274 output tokens.
 - The backpack `write_file` was denied by the `PreToolUse` hook before execution, with
   no permission request. The target stayed absent. ACP still surfaces the denied
-  proposal as `tool_call` → `tool_call_update(failed)`.
+  proposal as `tool_call` → `tool_call_update(failed)`, so the slice's "emits no native
+  tool step" fails as written.
 - `session/cancel` returned `cancelled`, and no process survived.
 
 Slice 08 must:
+- start with the two checks this probe did not cover: where a fresh-profile
+  `agy acp --login` stores its token, and whether the settings layer is enforced
+- gate or deny the built-in slash commands, which stay advertised even with
+  `--include-default-customizations=false`
 - treat any ACP `tool_call` as a violation
 - mount the owned files read-only
 - pin and qualify 1.6.x
@@ -46,8 +54,8 @@ Slice 08 must:
   shared OS keyring over `/run/user/UID/bus`. The probe's read-only Secret Service proxy
   is one option.
 
-A fresh-profile login was not exercised (user decision), and `config/hooks.json` was not
-tested under a prompt.
+`config/hooks.json` was not tested under a prompt. The keyring reuse was authorized for
+this probe only.
 
 **Slice 01 state.** The probe is `scripts/probes/claude-agent-sdk.ts`. Findings are in
 `docs/validation/claude-agent-sdk-probe-2026-12-21.md`. Verdict: **partial**.
@@ -104,7 +112,7 @@ Update this section before you end your pass: status, next pickup, and the check
 ### Checklist
 
 - [ ] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md) (partial: pre-dispatch controls proven, [findings](../../docs/validation/claude-agent-sdk-probe-2026-12-21.md); model checks 1–4 await an API credential)
-- [x] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md) (verdict yes: [findings](../../docs/validation/antigravity-acp-probe-2026-12-21.md); existing keyring sign-in reused instead of a fresh-profile login, by user decision)
+- [x] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md) (probe answered — denial holds through the owned hooks: [findings](../../docs/validation/antigravity-acp-probe-2026-12-21.md); fresh-profile login and settings-layer enforcement move to 08)
 - [ ] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md)
 - [ ] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md)
 - [ ] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md)

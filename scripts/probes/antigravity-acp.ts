@@ -12,6 +12,7 @@
  *   node scripts/probes/antigravity-acp.ts login      --profile DIR
  *   node scripts/probes/antigravity-acp.ts restricted --profile DIR --check setup|email|backpack|cancel
  *       --model FAMILY --thought-level LEVEL [--hooks-dir config] [--keyring] [--transcript FILE]
+ *       [--ungated]  (send the application prompt even without a confirmed gate; labelled)
  *
  * --keyring (authorized reuse of the existing sign-in) gives agy a filtered D-Bus socket that
  * forwards only Secret Service reads. --transcript appends every JSON-RPC line as NDJSON.

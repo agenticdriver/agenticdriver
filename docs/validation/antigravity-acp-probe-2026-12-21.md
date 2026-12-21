@@ -254,7 +254,10 @@ scope** and was not run. There was no reinstall and no download.
 the lowest published API rate, $1.50 per million input and $7.50 per million output
 tokens. Antigravity quota weights are unpublished. Helium was chosen because Google
 reports it produces over 40% fewer output tokens than Hydrogen. `low` is the lowest of
-the four listed thinking levels.
+the four listed thinking levels. Sources: [Antigravity's Helium announcement](https://antigravity.google/blog/gemini-helium-in-google-antigravity/),
+[Helium replaces Hydrogen at the same price](https://letsdatascience.com/news/google-releases-gemini-helium-to-replace-hydrogen-at-same-pr-a8b180f1),
+[Helium priced at $1.50 per million input tokens](https://cryptobriefing.com/google-gemini-helium-pricing-launch/)
+and [Hydrogen as the light tier](https://developertoolkit.ai/en/antigravity/carbon-and-neon-models/).
 
 **Keyring.** I audited the proxy logs of seven Phase B runs: the five `restricted` runs
 and the first and last `inspect --keyring --session`. One further offline,
@@ -285,7 +288,8 @@ content followed only if all four of these held:
 
 Usage is reported twice per model turn, and the two agree: once in `PromptResponse.usage`
 and once in a closing `usage_update` with `_meta.antigravity.turnUsage`. The control
-turns had no `PromptResponse.usage` and a `usage_update` with `used: 0`. Billing in money
+turns reported no turn usage: no `PromptResponse.usage` and no `turnUsage`. Their only
+`usage_update` had `used: 0`, which is context occupancy, not a usage report. Billing in money
 is not reported: the Pro plan counts quota, not a per-token bill.
 
 **Email prompt.** A short reply from Priya to Marco, using only the facts in this thread:
@@ -304,35 +308,58 @@ quote, and asks whether to go ahead. It claims no booking.
 repairable commuter backpack for Amsterdam cyclists aged 25–40, recycled 500D nylon,
 replaceable aluminium buckle, padded 16-inch laptop sleeve, EUR 149.
 
-### Verdict: pre-execution denial over ACP — **yes**, on this route
+### Verdict: pre-execution denial over ACP — **yes, through the owned hooks**, on this route
 
-The owned hooks and rules **apply in ACP mode** when written to
+The owned **hooks** apply in ACP mode when written to
 `<gemini-dir>/<app-data-dir>/hooks.json`. They do not fire at `session/new`; they fire
-on the first prompt. A blocked control turn with no text and zero reported usage was
-established before application content in all three processes, and the process stayed
-alive afterwards.
+on the first prompt.
 
-The native write was denied **by the hook before execution**, not through
-`session/request_permission`: no request ever arrived, and the target stayed absent. So
-a tool the agent runs without asking is also blocked.
+In all three processes, a blocked control turn came before application content. It left
+a nonce-matched `PreInvocation(block)` record, produced no text, reported no turn usage,
+and the process stayed alive afterwards. The native write was denied **by the hook before
+execution**, not through `session/request_permission`: no request ever arrived, and the
+target stayed absent. So a tool the agent runs without asking is also blocked.
+
+The owned **strict settings layer** is unverified. A no-prompt strace run shows agy opens
+`<gemini-dir>/antigravity-acp/settings.json` three times at session setup, so the file
+is read. But every denial came from the hook, so nothing shows that `toolPermission:
+strict`, the deny rules or `useG1Credits: false` are enforced. The last one matters for
+billing mode.
+
+Against the five requirements listed in Phase A:
+
+| Requirement                            | Result                                                                                                                                                                                                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Hooks fire under ACP                | Proven: audit records for every event in every process                                                                                                                                                                                                 |
+| 2. Blocked control turn with no usage  | Proven: `PreInvocation(block)`, no text, no turn usage reported                                                                                                                                                                                        |
+| 3. Strict policy proven without `init` | Partial: model and level confirmed by `set_config_option`; settings file read but not shown enforced                                                                                                                                                   |
+| 4. Native tools fail the run           | Hook denial proven. The proposal is still emitted as `tool_call`, so the slice criterion "emits no native tool step" **fails as written**. An adapter must treat any `tool_call` as a violation, as `antigravity.ts` does with `step_type: tool` today |
+| 5. Process and account isolation       | bwrap and the read-only keyring proxy worked; the 1.6.x pin and an account model remain for 08                                                                                                                                                         |
 
 Limits that slice 08 must carry:
 
-- **A denied proposal is still visible.** ACP still surfaces it as `tool_call` →
-  `tool_call_update(failed)`. "No native tool step" holds only in the sense that nothing
-  executed. The adapter must treat any `tool_call` as a policy violation, as `antigravity.ts`
-  does with `step_type: tool` today.
+- **Built-in slash commands stay advertised.** Even with
+  `--include-default-customizations=false`, `available_commands_update` advertised `goal`,
+  `compact`, `schedule`, `browser`, `plan`, `grill-me`, `teamwork`, `learn`, `boost`,
+  `agy-customizations`, `antigravity-guide`, `run-workflow`, `swarm` and `usage`. ACP has
+  no `--disable-slash-commands`. The probe never sent a `/` prompt, so whether the hooks
+  gate these commands is untested.
 - **The probe's owned files were writable in the native view.** Production mounts them
   read-only, and slice 08 must too.
 - **`config/hooks.json` was not tested under a prompt.** The app-data location worked, so
   the second location was not spent on.
+- **The fresh-profile login was not exercised**, by user decision. Where `agy acp --login`
+  stores the token, and whether it disturbs the existing keyring sign-in, is unanswered.
+- **Token refresh was not exercised.** The token was valid throughout, so the read-only
+  proxy never saw a refresh write-back.
 - **Narrow evidence.** This is one model (`gemini-helium`, `low`) and one prompt per
   check, on Linux x64 with agy 1.6.1, against the existing keyring account. It says
-  nothing about other versions or a fresh-profile login. 1.6.1 replaces the 1.5.1 pin
-  only after slice 08 qualifies it.
+  nothing about other versions. 1.6.1 replaces the 1.5.1 pin only after slice 08
+  qualifies it.
 - **Account selection is keyring-wide.** Profiles do not isolate accounts (Phase A).
   Slice 08 needs an account model that either grants the keyring deliberately, as this
-  read-only proxy does, or solves per-profile token storage.
+  read-only proxy does, or solves per-profile token storage. The user authorized keyring
+  reuse for this probe only.
 - **Cancellation evidence is local.** It is the `stopReason`, the live process after
   cancel, and no survivors after the process-group close. It does not prove remote
   compute stopped.
@@ -345,8 +372,10 @@ sockets were removed.
 
 `~/.gemini` changed in `antigravity-cli/cache/onboarding.json`, `antigravity-cli/cli.log`
 and their directory mtimes. The changes fall on a 10-minute cadence (04:56:25, then
-05:06:25), which matches the Usagestat daemon's `agy usage --json` polling seen running
-during Phase A. Every probe process ran with `~/.gemini` hidden behind an empty tmpfs.
+05:06:25). The probe could not have written them: every probe process ran with
+`~/.gemini` hidden behind an empty tmpfs. Attributing them to the Usagestat daemon's
+`agy usage --json` polling, seen running during Phase A, is an inference from that
+cadence.
 
 Per-run JSON reports and NDJSON transcripts stay in the private scratchpad and are not
 committed.
