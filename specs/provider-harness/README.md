@@ -1,0 +1,184 @@
+# Provider sign-in and agent harnessing
+
+Let a user connect their **own** Codex, Claude and ACP-speaking agents (Antigravity
+first, then Grok Build, Copilot, OpenCode) the way T3 Code does: the vendor's own
+unmodified program signs in and holds the credentials, and AgenticDriver drives it
+through the vendor's published interface. Apps then run those agents either in the
+existing **restricted** mode (native tools off, application tools only) or in a new
+opt-in **workspace** mode (the agent's own file/shell tools inside a granted folder,
+every native permission request relayed to the app as an SDK approval).
+
+Usage monitoring is out of scope: Usagestat owns it.
+
+## Next Agent Prompt
+
+Status (2026-12-21): spec written, no slice started. Base: `origin/main` `b64bac5`,
+worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
+`spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93 commits
+behind main and holds unrelated uncommitted work.
+
+Pick up at **slices 01, 02, 03 and 04** — they are independent. 01 and 02 are probes
+that can kill or reshape the Claude and ACP branches; 03 proves the shared permission
+relay on Codex, which is already signed in and pinned; 04 generalizes the setup
+contract on the existing Codex device sign-in.
+
+**Warning before 03/04:** the `sdk-roadmap` checkout's uncommitted remote-access
+cleanup (removing `pairing.ts`/Better Auth in favour of application-owned access)
+edits `src/authorization.ts`, `host.ts`, `server.ts`, `types.ts`, `driver.ts` and
+`protocol/host-config.schema.json` — the same files 03 and 04 change. Main still ships
+pairing and Better Auth. Resolve open question 4 before starting 03 or 04; 01 and 02
+are unaffected.
+
+Before any real-connection check, read `AGENTS.md`, `docs/real-connections.md` and
+`docs/validation/prometheus-real-2026-09-28.md`. Prometheus is authorized for Codex and
+Claude only. Antigravity's November qualification used the existing local native
+profile on the user's own machine (`docs/validation/antigravity-sdk-2026-11-06.md`);
+Grok Build, Copilot and OpenCode have no authorized account yet (open question 1).
+
+Update this section before you end your pass: status, next pickup, and the checklist.
+
+### Checklist
+
+- [ ] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md)
+- [ ] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md)
+- [ ] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md)
+- [ ] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md)
+- [ ] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md)
+- [ ] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md)
+- [ ] 07 Claude workspace mode — [slice](slices/07-claude-workspace.md)
+- [ ] 08 Generic ACP adapter and Antigravity cutover (deletes old Antigravity adapter) — [slice](slices/08-acp-adapter-antigravity-cutover.md)
+- [ ] 09 ACP workspace mode — [slice](slices/09-acp-workspace.md)
+- [ ] 10 ACP registry entries: Grok Build, Copilot, OpenCode — [slice](slices/10-acp-registry-entries.md)
+- [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
+
+## Slice graph
+
+```text
+Slice                                   Needs
+01 Claude Agent SDK probe               –
+02 Antigravity ACP probe                –
+03 Permission relay + Codex workspace   –
+04 Setup method contract                –
+05 Claude sign-in                       04
+06 Claude Agent SDK cutover             01, 05
+07 Claude workspace                     03, 06
+08 ACP adapter + Antigravity cutover    02, 04
+09 ACP workspace                        03, 08
+10 Registry entries (optional tail)     08 (09 for workspace)
+11 Installed acceptance                 everything shipped
+```
+
+Slice 10 is an optional tail: the core ladder is 01–09 plus 11. Given the
+"narrow the SDK" verdict, add registry entries only when an app needs one.
+
+A failed probe blocks only its own branch: 01 failing stops 06–07 (Claude stays on
+`claude -p`), 02 failing stops 08–10 (Antigravity keeps its current adapter). Report
+the blocker; never weaken a control to get through.
+
+## Binding decisions (user, 2026-12-21)
+
+| Decision | Source |
+|---|---|
+| Mirror T3 Code's sign-in and harnessing paths, keeping only the ones that stay within vendor terms | User: "mirror the t3 code sign in and ai usage flow" |
+| Usage monitoring stays in Usagestat | User: "For usage monitoring I will just use my usagestat" |
+| Restricted mode stays the default; add opt-in workspace mode | User chose "both options" |
+| Workspace containment = each agent's own sandbox/permission system + every native request relayed as an SDK approval; documented as not an OS boundary | User |
+| Claude Agent SDK replaces `claude -p` (hard cutover) | User |
+| One generic ACP adapter; Antigravity moves onto it; then Grok Build, Copilot, OpenCode | User |
+| Keep the Gemini CLI adapter | User |
+| No backward compatibility, no migrations; saved connections are re-created through the new sign-in | User |
+
+Rationale, rejected alternatives and the T3 Code research are in [choices.md](choices.md).
+
+## Contracts (one owner each)
+
+1. **Permission relay** — `ProviderContext.requestPermission(call)` → existing
+   `ApprovalManager` → existing `approval.requested` / `approval.resolved` events with
+   reserved names `native_command`, `native_file_change`, `native_permission`.
+   Defined in 03; reused unchanged by 07 and 09.
+2. **Workspace grant** — host config `workspaces: [{ id, path }]` plus per-caller grant;
+   `RunRequest.workspace` carries an **id**, never a host path. Realpath containment is
+   checked by one owner. Defined in 03.
+3. **Setup method** — `providerDefinitions` advertise method ids; an attempt's
+   interaction is `device-code` | `browser-code { url }`; one write-only
+   `submit { id, code }`. Defined in 04; reused by 05 and 08.
+4. **Execution owner per vendor** — Codex: `codex-app-server.ts`. Claude: the Agent SDK
+   owner from 06. ACP agents: the ACP adapter from 08 plus data-only registry entries.
+   Gemini CLI: what remains of `local-cli.ts`.
+
+## Single-owner invariants (every pass inherits these)
+
+- `ApprovalManager` owns every approval, application or native. Adapters never decide
+  a native permission themselves except the out-of-folder denial in the workspace owner.
+- `cliEnvironment()` (`src/providers/cli-process.ts`) is the only environment allowlist.
+  It is a strict allowlist (no `*_API_KEY` passes), so ambient keys never reach a CLI; a
+  chosen method injects exactly the one credential it needs. Do not add a parallel
+  env-policy module.
+- `native-mcp-bridge.ts` stays the only application-tool transport.
+- `provider-setup.ts` owns sign-in attempts; the native runtime owns credentials.
+  AgenticDriver never reads, copies or forwards a credential file or token.
+- One execution owner per vendor. Each cutover deletes the old owner in the same slice
+  once its gate passes; nothing is kept as a fallback.
+- End state reads as designed today, not bolted on: no `v1`/`legacy` branches, no
+  compatibility shims, no migration code.
+
+## Scope firewalls
+
+- **Never implement** (T3 Code does these; they break vendor terms or rely on
+  internals): reading `.credentials.json` or any token file; calling undocumented
+  vendor endpoints; spoofed user agents; Claude SDK `usage_EXPERIMENTAL…`;
+  `CODEX_INTERNAL_ORIGINATOR_OVERRIDE`; holding or transferring ChatGPT tokens
+  ("managed Codex"); fake `SSH_CONNECTION`; copying Antigravity token files; an
+  AgenticDriver-drawn Claude.ai login form.
+- No usage or quota polling (Usagestat).
+- No OS-sandbox claim for workspace mode.
+- Workspace mode and application tools are mutually exclusive per run in this ladder;
+  workspace runs are not eligible for detached jobs.
+- No runtime `npx`/`uvx` fetching, no automatic upgrades, no managed installs for ACP
+  agents in this ladder.
+- Gemini CLI untouched except that it becomes the sole occupant of `local-cli.ts`.
+- Remote reachability (HashConnect, AD-015) is a separate track; requirements were sent
+  to the HashConnect thread on 2026-12-21.
+
+## Verification standard
+
+- Real connections only (`AGENTS.md`): no mock providers, fake model servers or canned
+  responses. Deterministic tests are allowed at protocol seams (framing, mappers,
+  containment, state machines) using a generic process, never a pretend model.
+- Inexpensive models: Codex `gpt-6-luna` medium, Claude `claude-haiku-4-5-20251001`.
+  Record provider/CLI version, model, account path, billing mode, prompt, result and
+  reported usage; keep connection check, model execution and application acceptance
+  separate.
+- Realistic prompts: a brand brief for Brandstorm-style work, a question over a public
+  paper for LitAgent-style work, an email thread for AI Workspace-style work.
+- Visual gate: any slice that changes the panel or desktop must compare against the
+  current panel screenshots with the `compare-screenshots` skill and finish with an
+  unprimed `screenshot-critique` before acceptance.
+- Every slice keeps green: `npm run check`, `npm run test:clients`,
+  `npm run test:package`, and the restricted-mode real checks that exist today.
+
+## Decisions the plan made (confirm or change)
+
+These came from the drafts, not from the user:
+- Workspace mode and application tools are mutually exclusive per run.
+- Workspace runs cannot be detached jobs. This matters for the HashConnect remote
+  route, where long runs would want job replay after a disconnect.
+- ACP agents get no remote terminal sign-in and no runtime `npx`/`uvx` fetching, so
+  Copilot and OpenCode sign-in is host-local.
+- "Both options" was read as restricted default plus opt-in workspace mode.
+
+## Open questions for the user
+
+1. May slice 02/08 reuse the existing local Antigravity profile on your machine, as the
+   November qualification did? Which accounts may be used for Grok Build, Copilot and
+   OpenCode? (Blocks 02's live part, 08–10.)
+2. Claude sign-in entry point. Anthropic forbids apps offering Claude.ai login. The
+   plan puts a "sign in" action that runs the unmodified `claude auth login` in the
+   **host owner's** management panel/desktop only, never in a consumer app's UI, and
+   relays the claude.ai one-time code into the binary's stdin for remote hosts the user
+   owns (as T3 Code does). Accept that boundary, or restrict Claude sign-in to a local
+   terminal on the host?
+3. Ship the Agent SDK as an optional peer dependency (recommended, like
+   `@huggingface/transformers`) or an exact-pinned dependency?
+4. Should the uncommitted `sdk-roadmap` remote-access cleanup be rebased and landed on
+   main before 03/04 (recommended), or dropped?
