@@ -4,6 +4,7 @@ import { chmod, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProviderDiscovery } from "../src/discovery.js";
+import { configuredDriver, validateHostConfig } from "../src/host.js";
 import { codexAppServer } from "../src/providers/codex-app-server.js";
 
 // The executable does not exist, so discovery never starts Codex or contacts a provider.
@@ -63,6 +64,35 @@ test("an external Codex login or logout discards cached discovery before its lif
     await rm(auth);
     await new Promise((resolve) => setTimeout(resolve, 5));
     assert.notEqual(await checked(), afterLogin);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a configured host reflects an external Codex login without a restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "driver-codex-home-"));
+  try {
+    const driver = configuredDriver(
+      validateHostConfig({
+        version: 1,
+        providers: [
+          {
+            kind: "codex",
+            id: "codex-stamp",
+            accountDirectory: directory,
+            binary: join(directory, "missing-codex"),
+          },
+        ],
+      }),
+      join(directory, "config.json"),
+    );
+    const checked = async () =>
+      (await driver.discoverProviders())[0]!.health!.checkedAt;
+    const first = await checked();
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    assert.equal(await checked(), first);
+    await writeFile(join(directory, "auth.json"), "", { mode: 0o000 });
+    assert.notEqual(await checked(), first);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
