@@ -101,6 +101,25 @@ usage log recorded it as `cancelled` with empty usage.
 
 The host's usage log recorded the same numbers for each completed run.
 
+## Restricted mode after the change
+
+The same unit, restarted with the `81d668c` pack (SHA-256
+`22e96a4febeb1e6ee251f4862b097dcbb9a4dd52243659b16d5a25dbf1ae6a25`), ran two
+runs that never set `workspace`, through the edited Codex adapter:
+
+- **Restricted text**, run `9d9f200e-118a-476f-a448-592a3b1a0c52`, 8.9 s: slice
+  04's makerspace email-thread prompt. One step, `run.completed`, 6,460 input and
+  287 output tokens. The summary, decisions and reply match the thread.
+- **`applicationTools: "mcp"`**, run `fd259b2a-b46a-4f01-a3b5-9a0fc0a47ac3`,
+  13.1 s, on a second instance of the same account with `applicationTools: "mcp"`.
+  Codex proposed `read_thread({ id: "open-evening" })` through the bridge
+  (`tool.called`, `tool.execution.requested`); the client returned the thread;
+  the second step answered (`tool.completed`, `run.completed`, 2 steps, 21,326
+  input and 407 output tokens across both). The first attempt stopped at
+  `APPROVAL_REQUIRED` because the host's default `applicationTools.requireApproval`
+  is on; that is existing behaviour, and the retry set it to `false`.
+- No `codex app-server` process remained after the unit stopped.
+
 ## Review of the answers
 
 The shortlist follows the brief's structure and recommends **Tool & Mend**
@@ -137,16 +156,20 @@ workspace mode on an existing account, not application acceptance of Brandstorm.
 Private receipts on Prometheus, in
 `~/.local/state/agenticdriver/qualification/provider-harness-03-2026-12-21/`:
 
-| Receipt                | Content                         | SHA-256                                                            |
-| ---------------------- | ------------------------------- | ------------------------------------------------------------------ |
-| `receipt-qualify.json` | qualification run, checks       | `456bf4154cba63c5da4e83016e3ee2481ad3a6ab0e8c42aa3ee47a9cf205f4eb` |
-| `receipt-1.json`       | first run                       | `81b1f00b2473412344f3284ee36f439b7337155c5bc49d54d209f5535603fa6b` |
-| `receipt-cancel.json`  | cancellation and process counts | `a102dedbdee826592d1867341595c6bf406adb3bc852f49f8009c787eb90b6e1` |
+| Receipt                   | Content                         | SHA-256                                                            |
+| ------------------------- | ------------------------------- | ------------------------------------------------------------------ |
+| `receipt-qualify.json`    | qualification run, checks       | `456bf4154cba63c5da4e83016e3ee2481ad3a6ab0e8c42aa3ee47a9cf205f4eb` |
+| `receipt-1.json`          | first run                       | `81b1f00b2473412344f3284ee36f439b7337155c5bc49d54d209f5535603fa6b` |
+| `receipt-restricted.json` | restricted and MCP regression   | `c22aee7e147255ca5bc6b1c6d9156d4879ecb3a973ba96a5809e3731dc1d06ef` |
+| `receipt-cancel.json`     | cancellation and process counts | `a102dedbdee826592d1867341595c6bf406adb3bc852f49f8009c787eb90b6e1` |
 
 They hold the prompts, events, approvals, folder hashes, answers and usage. They
 contain no token or credential. The test host's token stays on Prometheus.
 
 Left on Prometheus: `~/.local/share/agenticdriver/provider-harness-03`, which
-holds both installed packs, `config.json`, the test token in `credentials/`, the
+holds the three installed packs, `config.json`, the test token in `credentials/`, the
 usage log, the two workspace folders (`workspaces/`, `run-2/`) and the scripts.
-The transient unit is stopped and not enabled.
+Its `config.json` now also holds the `prometheus-codex-tools` instance and
+`applicationTools: { enabled: true, requireApproval: false }` from the regression
+run. The first regression attempt's receipt is kept as
+`receipt-restricted-attempt1.json`. The transient unit is stopped and not enabled.
