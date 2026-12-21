@@ -18,8 +18,12 @@ user; no key exists, none was looked for).
   bundled Claude Code binary present).
   - Gate pack: `b09b6b3`, new owner wired in, old owner still in the tree.
     SHA-256 `41002376854979dc6cec82e03b1517a26b873868dffdafde11b5ceeb4ebcb04f`.
-  - Final pack: `007e6c0`, old owner deleted. SHA-256
+  - Deletion pack: `007e6c0`, old owner deleted. SHA-256
     `6889925f7a8db764a5202377cc4a5e846d64c38f08e2dfd8eb1db244c3102d5a`.
+  - Final pack: `0dd5d40`, which also declares the optional peer in
+    `package.json`. SHA-256
+    `b744894c0a4904a7c883d053f0ecad8b2ae65eb653b3997630ad27b4b230c027`. The
+    commits after it change only the qualification script and docs.
 - **Test host:** a separate transient user unit, `agenticdriver-provider-harness-06`,
   bound only to `127.0.0.1:17466`, with an empty environment apart from `PATH`,
   `HOME`, `USER` and `LANG`. Config: `approvals: { interactive: true }`,
@@ -50,20 +54,23 @@ depth 2) was identical before and after, so no run persisted a native session.
 
 ## Checks
 
-| Check | Kind | Gate pack | Final pack |
-|---|---|---|---|
-| `agenticdriver status --refresh --json` | connection, zero-prompt | `CLI_CATALOG_AVAILABLE`, runtime `2.1.282`, signed in, `max`, 13 models incl. the selected one; 1.2 s | same; usage log 11 → 11 lines |
-| Literature question over two public papers | model execution | completed, no tool step | completed, no tool step |
-| Portable continuation (history from the literature run) | model execution | completed | — |
-| Application-tool proposal, approved | model execution, approval, continuation | passed (twice) | passed |
-| Application-tool proposal, denied | approval | `APPROVAL_DENIED`, tool not executed (twice) | — |
-| Cancellation and cleanup | cleanup | CLI gone 446 ms after the client aborted; no survivor | 441 ms; no survivor |
-| `npm run test:real` (`--case all`) | model execution | brandstorm, literature, workspace completed | — |
+| Check | Kind | Gate pack `b09b6b3` | Deletion pack `007e6c0` | Final pack `0dd5d40` |
+|---|---|---|---|---|
+| `agenticdriver status --refresh --json` | connection, zero-prompt | `CLI_CATALOG_AVAILABLE`, runtime `2.1.282`, signed in, `max`, 13 models incl. the selected one; 1.2 s | same; usage log 11 → 11 lines | same; usage log 14 → 14 lines |
+| Literature question over two public papers | model execution | completed, no tool step | completed | completed |
+| Portable continuation (history from the literature run) | model execution | completed | — | — |
+| Application-tool proposal, approved | model execution, approval, continuation | passed (twice) | passed | — |
+| Application-tool proposal, denied | approval | `APPROVAL_DENIED`, tool not executed (twice) | — | — |
+| Cancellation, text mode | cleanup | CLI gone 446 ms after the client aborted; no survivor | 441 ms; no survivor | — |
+| Cancellation, tool mode (helper running) | cleanup | — | — | CLI and helper gone 567 ms after the abort; no survivor |
+| `npm run test:real` (`--case all`) | model execution | brandstorm, literature, workspace completed | — | — |
 
 Status sent no prompt: no usage-log entry appeared, and the catalog came from the
-SDK initialization in a separate restricted process. `status` carries the email
-as the native runtime reports it, as it does for Codex; the clients and panel mask
-it for display.
+SDK initialization in a separate restricted process. The account (email, plan,
+method) comes from `claude auth status --json`; the SDK initialization supplies
+only the model catalog. The saved `status --json` output carries the email
+unmasked, exactly as `auth status` reports it and as Codex's does; the shared
+panel shows it masked until the operator reveals it. This note masks it.
 
 ## The prompts
 
@@ -113,11 +120,17 @@ line contained the binary path. The script now anchors the match to the
 command's first word, and the rerun passed all three. The first run's events,
 approvals and decisions were otherwise identical to the rerun.
 
-**Final pack (`007e6c0`):** literature (9.5 s, 69 deltas, 633 / 1,031,
+**Deletion pack (`007e6c0`):** literature (9.5 s, 69 deltas, 633 / 1,031,
 $0.007022), approve (6.9 s, 2 steps, 3,156 / 194) and cancel (CLI gone after
 441 ms) all passed.
 
-The host usage log recorded 14 runs with the same numbers. The interrupted
+**Final pack (`0dd5d40`):** literature (6.8 s, 107 deltas, 632 / 596,
+$0.004836) passed. The tool-mode cancellation selected `save_evidence_note` on
+`prometheus-claude-tools` and asked for a prose review without tool calls; at
+the first text delta one CLI and the helper (two matching processes) were
+running, and all were gone 567 ms after the client aborted, with no result.
+
+The host usage log recorded 16 runs with the same numbers. The interrupted
 proposal turns report only the native assistant event's usage (1,483 / 6), which
 is a snapshot from the start of that message, not the whole turn; Claude Code
 reports full usage only on completed turns. Cost figures are the CLI's
@@ -159,9 +172,15 @@ owner. It is not application acceptance of LitAgent, Brandstorm or AI Workspace.
 - **Fresh sign-in.** Slice 05 owns Claude sign-in; this used the existing profile.
 - **Rate-limit mapping on the SDK path.** The parser test covers the recorded
   native messages; no allowance was exhausted.
-- **Hosts without the peer, in a real run.** The installed-package test shows the
-  peer is not installed by default and that `providers` still loads; discovery's
-  `CLI_UPGRADE_REQUIRED` for a missing peer is covered only by code review.
+- **Hosts without the peer, on Prometheus.** Locally, `complete()` against the
+  pinned 2.1.282 binary with no peer installed returned `CLI_UPGRADE_REQUIRED`
+  and left its fresh config directory empty, so no Agent SDK session started. The
+  installed-package test shows the peer is not installed by default and that
+  `providers` still loads. Discovery's missing-peer code is covered by review.
+- **The Claude account container.** `deploy/account/Dockerfile.claude` now links
+  the peer into the image. It was built locally and, with no network and an empty
+  config directory, `complete()` reached the binary's "not logged in" result
+  through the Agent SDK. No account ran in it.
 
 ## Evidence
 
@@ -173,16 +192,18 @@ Private receipts on Prometheus, in
 | `receipt-qualify.json` | gate run, all five cases | `d7c933ab65f80045bf3f26835b786b82782add3cde21f893d455d4c85e1a2ef8` |
 | `receipt-qualify-2.json` | gate rerun: approve, deny, cancel | `903ce45cc84148fd50c9d60f778e9cbf2f0915a4c488fed4acf574fc9fdb2603` |
 | `receipt-test-real.json` | `test:real`, three cases | `945ee166b98e5859f0505f4fc1347231ee6ec53fd6ab7eb610478143fd6ffb6c` |
-| `receipt-qualify-final.json` | final pack: literature, approve, cancel | `e041601a2f9290f3daa2e19b2443dacc7edff67288a080ef8c00280ecd2b6e3d` |
+| `receipt-qualify-final.json` | deletion pack: literature, approve, cancel | `e041601a2f9290f3daa2e19b2443dacc7edff67288a080ef8c00280ecd2b6e3d` |
+| `receipt-qualify-0dd5d40.json` | final pack: literature, tool-mode cancel | `327a39ad30e67cb17ea7868c6f6cf4c71fd0c174deb697138d33fae99c3ccace` |
 | `status-refresh.json` | gate status | `68c048542f8f38fa689b2ee78b023d2fcac1ce493819b89be8edf8f689d2f22e` |
-| `status-refresh-final.json` | final status | `46d8aff98758334e5ebf9c1b52ebc36f7831c0a96e9fd50cd6e2fdac63840e09` |
-| `usage.jsonl` | host usage log, 14 runs | `99d5bf5ea478670586abf580dd0c3ed865b3d6f9c31e2f7885a81069544427e2` |
+| `status-refresh-final.json` | deletion-pack status | `46d8aff98758334e5ebf9c1b52ebc36f7831c0a96e9fd50cd6e2fdac63840e09` |
+| `status-refresh-0dd5d40.json` | final-pack status | `aa45e63aabd31435f9d562348b55ffd669dd070315dfc6b7755080c201c9ecf9` |
+| `usage.jsonl` | host usage log, 16 runs | `8c887d555b78eafa36e3df7be1410bb70d21416211b2027c0f544e38da23a0d7` |
 
 The status files contain the account email as reported; keep them private. The
 receipts contain no credential. The masked `auth status` snapshots and project
 listings sit beside them.
 
-Left on Prometheus: `~/.local/share/agenticdriver/provider-harness-06` (both
-packs, the peer, `config.json`, the two test tokens and the paired `real-06`
+Left on Prometheus: `~/.local/share/agenticdriver/provider-harness-06` (the
+three packs, the peer, `config.json`, the two test tokens and the paired `real-06`
 profile in `credentials/`, the usage log and the scripts). The unit is stopped and
 not enabled.

@@ -42,16 +42,19 @@ commits behind main and holds unrelated uncommitted work.
   probe script is deleted (last version at `3543fe9`).
 - Real check: `docs/validation/provider-harness-06-2026-12-21.md` and
   `scripts/qualify-claude-agent.mjs`. Status with no prompt, literature,
-  continuation, proposal approved and denied, cancellation with no survivor, and
-  the three `test:real` cases, on the gate pack and again on the final pack.
+  continuation, proposal approved and denied, cancellation with no survivor (text
+  and tool mode), and the three `test:real` cases, on the gate pack, then again
+  on the deletion and final packs. `deploy/account/Dockerfile.claude` now links
+  the peer into the image (built locally, no account run).
 - **Pending:** API-key billing on the new owner (no key; the user deferred it).
   To finish: the user supplies a key through `request_secret`, a separate unit
   configures a `claude-code` provider with `apiKeyRef`, and
   `qualify-claude-agent.mjs` runs against it.
-- **Needs the user:** the desktop companion hosts providers in-process and does
-  not install the peer, so Claude there reports `CLI_UPGRADE_REQUIRED` until the
-  peer is added to `apps/desktop/package.json` (with `--omit=optional` handling
-  for the bundled binary).
+- **Needs the user (regression):** the desktop companion hosts providers
+  in-process and does not install the peer, so an existing Claude connection there
+  now reports `CLI_UPGRADE_REQUIRED` instead of running. Fix: add the peer to
+  `apps/desktop/package.json` and keep its ~240 MB bundled binary out of the
+  package. Left for the user because it changes the desktop bundle.
 - For 07: build Claude workspace mode in `claude-agent.ts`. `canUseTool` is the
   natural `requestPermission` caller, but setting it adds
   `--permission-prompt-tool stdio` to argv, which needs qualifying on 2.1.282.
