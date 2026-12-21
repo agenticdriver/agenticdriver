@@ -41,12 +41,14 @@ model qualification, and no model prompt is sent by this workflow.
 
 ## SDK contract
 
-Discover `provider-setup` in `client.protocol().features` and the `codex-device`
-method in `management.providerDefinitions`. Both require `manageProviders`.
-The method's interaction is `device-code`, with credential owner
-`native-runtime`. The definition is setup metadata, not proof that the executable
-is installed or the account can authenticate. Older hosts omit the feature; the
-panel hides the unavailable method.
+Discover `provider-setup` in `client.protocol().features` and the sign-in
+methods in `management.providerDefinitions`. Both require `manageProviders`.
+A sign-in method has credential owner `native-runtime` and interaction
+`device-code` or `browser-code`; `start` names it by its method ID. Codex
+advertises `codex-device` (`device-code`). The host rejects a method ID it has
+no handler for. The definition is setup metadata, not proof that the executable
+is installed or the account can authenticate. Hosts without the feature omit
+the sign-in methods; the panel hides them.
 
 | Language              | Operation                            |
 | --------------------- | ------------------------------------ |
@@ -82,14 +84,23 @@ await client.providerSetup({ action: "accept", id });
 ```
 
 `{ action: "list" }` returns only this credential's attempts. All responses have
-`{ version: 1, attempts: [...] }`. Single-attempt operations return exactly one
+`{ version: 2, attempts: [...] }`; there is no version 1 compatibility. Single-attempt operations return exactly one
 matching attempt; clients reject mismatched provider/account/revision or attempt
 IDs. A setup attempt contains:
 
 - Opaque ID, provider/account IDs, name, method and starting configuration revision.
 - `starting`, `waiting`, `verifying`, `ready`, `succeeded`, `failed`, `cancelled`
   or `expired` phase, with creation/update/expiry timestamps.
-- While waiting, the official verification URL and device code.
+- While waiting, one interaction, discriminated by `type`:
+  - `device-code`: the official verification URL and the code to enter there.
+  - `browser-code`: an HTTPS `url` to open. The vendor page then shows a one-time
+    code that the user pastes back with `submit`. The host only publishes a URL
+    whose origin the method allowlists.
+- `submit { id, code }` is the only write-only action. It is accepted once, only
+  while the attempt is `waiting` on a `browser-code` interaction, and only from
+  the attempt's caller. The attempt then moves to `verifying`. The code goes to
+  the native runtime and never appears in snapshots, errors, receipts, audit or
+  logs. `device-code` attempts reject `submit`.
 - After native verification, account email when reported, plan and optional
   native account ID. `ready` still requires explicit acceptance.
 - Fixed public error codes/messages on failure, without native diagnostics.
@@ -115,7 +126,12 @@ normal atomic configuration writer. A replay of acceptance or cancellation is
 rejected. Call `status` to reconcile a lost acceptance response; do not blindly
 retry the mutation.
 
-The device authentication lifetime is 15 minutes, matching the native flow.
+Each method plugs into the same host-owned attempt lifecycle. The method runs
+the vendor's native login; the host keeps caller binding, expiry, revision
+checks, cancellation and the per-attempt private directory. Methods may choose a
+shorter lifetime, never a longer one.
+
+The Codex device authentication lifetime is 15 minutes, matching the native flow.
 This is credential expiry, **not an inference deadline**. No run, tool or idle
 timeout is introduced. At most four attempts are pending per host and two per
 caller; the host retains at most 32 process-local receipts. Listing metadata
@@ -128,6 +144,27 @@ references them. The native runtime owns subsequent credential refresh.
 Attempts do not resume after a process crash. A crash can leave an unreferenced
 private profile; reconcile it against the host configuration with the host
 stopped before removing it. Shared or confirmed profiles must be preserved.
+
+## Native account changes
+
+A sign-in or sign-out made outside AgenticDriver, such as `codex logout` in a
+terminal, shows up in `agenticdriver status` without a host restart. Discovery
+watches only the existence and modification time of `auth.json` in the
+account's `CODEX_HOME`; it never opens the file. A change discards the cached
+discovery result.
+
+## App identification
+
+Native runtimes see AgenticDriver through their documented client
+identification. Codex `initialize` reports `clientInfo` with the installed SDK
+version.
+
+## Agent Client Protocol methods
+
+ACP agents will map onto this contract when their adapter lands:
+`env_var` methods use the existing `api-key` and `secret-reference` methods;
+`agent` methods drive ACP `authenticate` through a sign-in attempt; `terminal`
+methods are host-local only, with no remote terminal.
 
 ## Qualification
 
