@@ -1021,7 +1021,15 @@ function registerProviderPanel(registry = customElements) {
       }).join("")}</section>`;
     }
     browserCode(id, url) {
-      const origin = new URL(url).host;
+      let parsed;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return "";
+      }
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password)
+        return "";
+      const origin = parsed.host;
       return `<p>Open the sign-in page on <strong>${escape(origin)}</strong>, then paste the code it shows.</p><a href="${escape(url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open sign-in page \u2197</a><label class="setup-code-label" for="setup-code-${escape(id)}">Code from the sign-in page</label><div class="setup-code"><input id="setup-code-${escape(id)}" data-field="setup-code" data-id="${escape(id)}" placeholder="Paste the code here" value="${escape(this.setupCodes.get(id) ?? "")}" type="password" autocomplete="off" spellcheck="false" ${this.busy ? "disabled" : ""}><button class="primary" data-action="setup-submit" data-id="${escape(id)}" ${this.busy ? "disabled" : ""}>Submit code</button></div><p class="hint">The code is sent once to the connected host and never shown again. Sign in only if you started this connection.</p>`;
     }
     runtimeCard(setup = false) {
