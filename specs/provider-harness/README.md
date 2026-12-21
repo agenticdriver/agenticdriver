@@ -42,19 +42,27 @@ including `--include-default-customizations=false`, has not run yet.
   the pinned 2.1.282 binary with every `claudeArguments()` control; six of them pass
   through `extraArgs`. With the prompt withheld, it proved the inventory: no built-in
   tools, MCP, hooks, commands or memory, or exactly the one owned MCP tool.
-- Checks 1–4 sent no prompt: no Anthropic API key exists in any store, and the November
-  one-use secret is gone. So the literature answer, proposal capture, write refusal and
+- Every inventory signal had a positive control: it registered once its restriction was
+  lifted.
+- Checks 1–4 sent no prompt: no Anthropic API key or `apiKeyRef` host config was found
+  on either machine, and the November one-use secret is gone. So the literature
+  answer, proposal capture, write refusal and
   cancellation mid-turn are unproven, and 06 stays blocked.
-- To finish: the user either authorizes piping a key to Prometheus over SSH stdin
-  (`--api-key-file /dev/stdin`), or a local run on the same-SHA binary.
-- The Prometheus `prometheus-claude` profile now reports signed in (claude.ai, max),
-  not signed out. It was not used; using it would be a billing-mode change that needs
+- To finish: the user supplies a key through `request_secret` and chooses either piping
+  it to Prometheus over SSH stdin (`--api-key-file /dev/stdin`) or a local run on the
+  same-SHA binary.
+- The `prometheus-claude` provider's account directory is Prometheus's default
+  `~/.claude`. It now reports signed in (claude.ai, max), not signed out. It was not
+  used; using it would be a billing-mode change that needs
   the user's authorization.
 
 Findings for 06:
-- Exact-pin SDK 0.3.282. 0.3.353 refuses 2.1.282 in MCP mode.
-- Supply a detached `spawnClaudeCodeProcess`, because the SDK's default spawn starts
-  no process group.
+- Pin the SDK exactly. Argv and environment drift between releases against the same
+  binary. 0.3.282 is the release paired with 2.1.282. 0.3.353 needs
+  `settingsDelivery`/`mcpServersDelivery: "argv"` and injects two more environment
+  names. This is input to open question 3.
+- Supply a detached `spawnClaudeCodeProcess` and kill the process group. The SDK's
+  default spawn shares the parent's group, and a descendant can outlive `close()`.
 - Keep the `system/init` tools check.
 - Drop `CLAUDE_CODE_ENTRYPOINT`, which is undocumented, for
   `CLAUDE_AGENT_SDK_CLIENT_APP`.
