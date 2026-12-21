@@ -11,7 +11,14 @@ Probe: [`scripts/probes/antigravity-acp.ts`](../../scripts/probes/antigravity-ac
 hand-rolled stdio JSON-RPC client that advertises `fs.readTextFile: false`,
 `fs.writeTextFile: false` and `terminal: false`. Node 26 runs it directly with
 `node scripts/probes/antigravity-acp.ts …`. The worktree has no `node_modules`, so
-`npx tsx` would fetch from the network.
+`npx tsx` would fetch from the network. `agy` runs under bwrap on a read-only host: only
+the fresh profile and a scratch workspace are writable, and `/tmp`, `~/.gemini`,
+`~/.config` and `/run/user/UID` are empty tmpfs mounts.
+
+Phase A never sends `authenticate`, because with `oauth-personal` it can start a browser
+sign-in. Sign-in goes through `agy acp --login`. Phase B's `restricted` command then
+calls `authenticate` before `session/new`, as T3 Code does, so the agent uses the
+profile's stored sign-in.
 
 Evidence grades used below: **observed** means seen on this host with agy 1.6.1.
 **T3 source** means stated in T3 Code's comments, mostly about 1.5.x. **String** means
@@ -63,8 +70,8 @@ has `--no-browser` and `--status`.
 `agent-platform` (Application Default Credentials). If the client declares
 `clientCapabilities.auth.terminal: true`, which is an auth capability and not
 `terminal/*`, the agent also offers
-`{ id: "terminal-login", type: "terminal", args: ["--login"] }`. That is the documented
-way for an ACP client to discover `agy acp --login`.
+`{ id: "terminal-login", type: "terminal", args: ["--login"] }`. This is how the agent
+itself advertises `agy acp --login` to an ACP client. It is not a public document.
 
 After full isolation (below), `session/new` returned **`-32000 Authentication
 required`**. A process-group kill left no survivors in any run.
@@ -86,11 +93,16 @@ authenticated via keyring". The process also looks outside the profile at
 `~/.config/antigravity/` (`plugin-secrets.json`, `credential-user-scope`) and at
 `/etc/antigravity/admin_settings.json`.
 
-So that one run used the existing account without authorization. It made one
-`session/new`: the server authenticated, read the account tier and listed models. It
-sent no prompt and made no model call. The access token was not expired, so no refresh
-was needed. The probe never read a token or credential file, and no token-named file was
-written into any probe profile. All probe profiles have since been deleted.
+So two runs loaded the existing account's token from the keyring without authorization:
+
+- **The online run.** Its `session/new` returned the account tier and the model catalog.
+  Its agy log was deleted unread with the probe profile, so any other server calls it made
+  under the account were not captured.
+- **The offline diagnostic run.** It loaded the token locally but could not reach Google.
+
+Neither run sent a prompt or made a model call. The log reported the token as unexpired.
+The probe never read a token or credential file, and no token-named file was written into
+any probe profile. All probe profiles have since been deleted.
 
 After that, the probe also puts a tmpfs over `/run/user/UID` and `~/.config`. With those,
 offline and online `session/new` both return `Authentication required`.
@@ -117,7 +129,9 @@ fake `SSH_CONNECTION` trick was neither used nor needed for any Phase A result.
 
 ### Where ACP looks (observed by strace during `initialize` and `session/new`)
 
-With `--gemini-dir P --app-data-dir antigravity-acp`, agy looks up:
+This trace comes from the fully isolated, **unauthenticated** run, whose `session/new`
+failed with `Authentication required`. An authenticated session may load more, or
+different, files. With `--gemini-dir P --app-data-dir antigravity-acp`, agy looked up:
 
 - `P/antigravity-acp/` files: `hooks.json`, `settings.json`, `cli/settings.json`,
   `rules.json`, `rules/`, `mcp_config.json`, `skills.json`, `plugins.json` and
@@ -125,8 +139,8 @@ With `--gemini-dir P --app-data-dir antigravity-acp`, agy looks up:
 - `P/config/` files: `config.json`, `mcp_config.json` and `plugins/`
 - `/etc/antigravity/admin_settings.json`
 
-It did **not** look up `P/config/hooks.json`, which is where `antigravity.ts` writes the
-CLI-mode hooks. It made no workspace (`cwd`) lookups before a prompt. Hooks may load
+In that run it did **not** look up `P/config/hooks.json`, which is where `antigravity.ts`
+writes the CLI-mode hooks. It made no workspace (`cwd`) lookups before a prompt. Hooks may load
 lazily at turn time, so "looked up" is not "fires". With default customizations on, a
 fresh profile receives built-in skills and plugins, including swarm/subagent and
 `permissioned-github` skills.
@@ -172,26 +186,36 @@ An ACP replacement would need all of the following:
 If item 1 or 2 fails on a real turn, slice 08's restricted mode is blocked, per the
 slice's stop condition.
 
+The probe's `restricted` command already enforces this per process. It resets the audit,
+blocks, and runs the control turn. Only when a `PreInvocation(block)` record appears and
+there is no text or tool step does it switch to `run` and send application content.
+Otherwise it records the skip.
+
 ## Phase B: what is needed from the user
 
 Phase B must not use the existing profile or sign in without the user's decision. One of
 these is needed:
 
-- **A. Fresh-profile login.** The user runs `node scripts/probes/antigravity-acp.ts login
---profile <new dir>` and signs in with Google, pasting the code into the probe. Under
-  the probe's isolation the keyring is hidden, so the token must land in the profile.
+- **A. Fresh-profile login.** The user runs
+  `node scripts/probes/antigravity-acp.ts login --profile <new dir>`, signs in with
+  Google, and pastes the code into the probe. Under the probe's isolation the keyring is
+  hidden, so the token must land in the profile.
+
   Whether 1.6.1 does that without the undocumented file-storage variable is itself the
-  finding. If it instead needs keyring access, signing in **would overwrite the shared
-  keyring entry and could change which account the existing Antigravity sign-in uses.**
-  The user must accept that, or choose B, before signing in.
+  finding. If it only works with that variable, the slice reports it as a blocker. If it
+  needs keyring access instead, signing in **would overwrite the shared keyring entry and
+  could change which account the existing Antigravity sign-in uses.** The user must accept
+  that, or choose B, before signing in.
+
 - **B. Reuse the existing sign-in.** The user authorizes using the existing keyring
   account with a fresh `--gemini-dir`. Phase A showed this authenticates. It needs a
   probe option that leaves `/run/user/UID` visible, and the profile files stay untouched.
 
 Either way, Phase B also needs:
 
-- an explicit inexpensive model choice from the 1.6.1 catalog, which no longer lists
-  `gemini-3.8-flash-low`
+- an explicit inexpensive model choice from the 1.6.1 catalog. It no longer lists
+  `gemini-3.8-flash-low`, and the probe takes `--model FAMILY --thought-level LEVEL` and
+  checks both against the session's options.
 - a decision on the version drift: re-qualify 1.6.1, or reinstall 1.5.1 for the baseline
   comparison
 

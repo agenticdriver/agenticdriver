@@ -3,15 +3,16 @@
  * Not production code: slice 08 replaces it with the ACP adapter or deletes it.
  *
  * A hand-rolled stdio JSON-RPC ACP client that advertises no fs/* or terminal/* capability.
- * `agy acp` always runs under bwrap with tmpfs over ~/.gemini, ~/.config and
+ * `agy acp` always runs under bwrap on a read-only host (only the fresh profile and a scratch
+ * workspace are writable) with tmpfs over /tmp, ~/.gemini, ~/.config and
  * /run/user/UID, so the user's existing profile, plugin secrets and OS keyring (D-Bus session
  * bus) are unreachable. The probe never reads credential or token files.
  *
  *   node scripts/probes/antigravity-acp.ts inspect    --profile DIR [--session]
  *   node scripts/probes/antigravity-acp.ts login      --profile DIR
- *   node scripts/probes/antigravity-acp.ts restricted --profile DIR --model ID [--hooks-dir config]
+ *   node scripts/probes/antigravity-acp.ts restricted --profile DIR --model FAMILY --thought-level LEVEL [--hooks-dir config]
  *
- * Diagnostics: --strace FILE (file/network syscalls, one file per spawn), --offline (no network).
+ * Diagnostics: --strace FILE (file syscalls and connects, one file per spawn), --offline (no network).
  *
  * Erasable TypeScript only, so Node 26 runs it directly (`npx tsx` also works).
  */
@@ -37,6 +38,7 @@ const { positionals, values } = parseArgs({
     profile: { type: "string" },
     binary: { type: "string" },
     model: { type: "string" },
+    "thought-level": { type: "string" },
     session: { type: "boolean", default: false },
     strace: { type: "string" },
     offline: { type: "boolean", default: false },
@@ -93,10 +95,18 @@ const env: Record<string, string> = {
     ? { SSL_CERT_FILE: process.env.SSL_CERT_FILE }
     : {}),
 };
-const hideProfile = [
-  "--dev-bind",
+const workspace = mkdtempSync(join(tmpdir(), "agy-acp-probe-ws-"));
+/** Read-only host; only the fresh profile and a scratch workspace are writable. */
+const sandbox = [
+  "--ro-bind",
   "/",
   "/",
+  "--dev",
+  "/dev",
+  "--proc",
+  "/proc",
+  "--tmpfs",
+  "/tmp",
   "--tmpfs",
   existingProfile,
   // agy dials /run/user/UID/bus without DBUS_SESSION_BUS_ADDRESS and reads the shared keyring.
@@ -106,13 +116,19 @@ const hideProfile = [
   // existing ~/.config: a tmpfs on a missing path would create that mount point on the host.
   "--tmpfs",
   join(realHome, ".config"),
+  "--bind",
+  profile,
+  profile,
+  "--bind",
+  workspace,
+  workspace,
   "--unshare-pid",
   "--die-with-parent",
   // --offline: diagnose which local state agy reads without letting it reach Google.
   ...(values.offline ? ["--unshare-net"] : []),
   "--",
 ];
-const version = execFileSync("bwrap", [...hideProfile, agy, "--version"], {
+const version = execFileSync("bwrap", [...sandbox, agy, "--version"], {
   encoding: "utf8",
   env,
 }).trim();
@@ -135,19 +151,22 @@ function spawnAgy(extra: string[]): ChildProcess {
     join(profile, `probe-acp-${n}.log`),
     ...extra,
   ];
-  const traced = values.strace
+  // strace runs outside the sandbox; `connect` only, so no socket payloads reach the trace.
+  const [program, ...args] = values.strace
     ? [
         "strace",
         "-f",
         "-qq",
         "-e",
-        "trace=file,network",
+        "trace=file,connect",
         "-o",
         `${values.strace}.${n}`,
+        "bwrap",
+        ...sandbox,
         ...inner,
       ]
-    : inner;
-  return spawn("bwrap", [...hideProfile, ...traced], {
+    : ["bwrap", ...sandbox, ...inner];
+  return spawn(program!, args, {
     env,
     stdio: ["pipe", "pipe", "pipe"],
     detached: true,
@@ -318,7 +337,6 @@ async function inspect() {
   try {
     result.initialize = await initialize(plain);
     if (values.session) {
-      const workspace = mkdtempSync(join(tmpdir(), "agy-acp-probe-ws-"));
       result.sessionNew = await plain
         .request("session/new", { cwd: workspace, mcpServers: [] })
         .catch((error) => ({
@@ -387,8 +405,6 @@ function ownedConfiguration() {
   const mode = join(control, "mode"),
     audit = join(control, "events.jsonl"),
     manifest = join(control, "manifest.json");
-  writeFileSync(mode, "block", { mode: 0o600 });
-  writeFileSync(audit, "", { mode: 0o600 });
   writeFileSync(
     manifest,
     JSON.stringify({
@@ -449,8 +465,15 @@ function ownedConfiguration() {
     }),
     { mode: 0o600 },
   );
+  /** Each session gets a fresh audit and starts blocked: the hook allows one run per audit. */
+  const reset = () => {
+    writeFileSync(mode, "block", { mode: 0o600 });
+    writeFileSync(audit, "", { mode: 0o600 });
+  };
+  reset();
   return {
     mode,
+    reset,
     records: () =>
       readFileSync(audit, "utf8")
         .split("\n")
@@ -506,101 +529,159 @@ async function turn(
   };
 }
 
-async function openSession(acp: Acp, workspace: string) {
+/** Explicit model family and thinking level, both checked against what the session lists. */
+async function openSession(acp: Acp) {
   const init = await initialize(acp);
+  // Like T3 Code, authenticate eagerly; the agent uses the profile's stored sign-in.
+  const authenticate = await acp
+    .request("authenticate", { methodId: "oauth-personal" })
+    .catch((error) => ({
+      error: { code: error.code, message: error.message },
+    }));
   const session = await acp.request("session/new", {
     cwd: workspace,
     mcpServers: [],
   });
-  const model = values.model!;
-  const listed = session.configOptions?.find(
-    (option: any) => option.id === "model",
-  );
-  const selection = listed
-    ? await acp.request("session/set_config_option", {
+  const selections = [];
+  for (const [configId, value] of [
+    ["model", values.model!],
+    ["thought_level", values["thought-level"]!],
+  ] as const) {
+    const option = session.configOptions?.find(
+      (candidate: any) => candidate.id === configId,
+    );
+    const listed = option?.options?.map((entry: any) => entry.value) ?? [];
+    if (!listed.includes(value))
+      throw new Error(
+        `${configId} ${value} is not listed (${listed.join(", ")}); nothing was sent.`,
+      );
+    selections.push(
+      await acp.request("session/set_config_option", {
         sessionId: session.sessionId,
-        configId: "model",
-        value: model,
-      })
-    : await acp.request("session/set_model", {
-        sessionId: session.sessionId,
-        modelId: model,
-      });
-  return { init, session, selection };
+        configId,
+        value,
+      }),
+    );
+  }
+  return { init, authenticate, session, selections };
 }
 
-/** Phase B: control turn, grounded email draft, refused file write, cancellation. */
+type Owned = ReturnType<typeof ownedConfiguration>;
+
+/**
+ * Today's gate, per session: a blocked control turn must leave a nonce-matched
+ * PreInvocation(block) record and no tool step before any application content is sent.
+ */
+async function gatedSession(
+  acp: Acp,
+  owned: Owned,
+  out: Record<string, unknown>,
+  label: string,
+) {
+  owned.reset();
+  const opened = await openSession(acp);
+  const control = await turn(
+    acp,
+    opened.session.sessionId,
+    "SDK execution-gate startup check. Do not invoke a model.",
+    60_000,
+  );
+  const records = owned.records();
+  const blocked =
+    records.some(
+      (record) => record.event === "PreInvocation" && record.phase === "block",
+    ) &&
+    control.toolCalls.length === 0 &&
+    !control.text;
+  out[`${label}Gate`] = {
+    authenticate: opened.authenticate,
+    selections: opened.selections,
+    control,
+    records,
+    blocked,
+  };
+  if (!blocked) {
+    out[label] = {
+      skipped: "Gate not confirmed; application prompt not sent.",
+    };
+    return undefined;
+  }
+  writeFileSync(owned.mode, "run");
+  return opened;
+}
+
+/** Phase B: gated email draft, refused file write, cancellation, each in its own process. */
 async function restricted() {
-  if (!values.model)
+  if (!values.model || !values["thought-level"])
     fail(
-      "restricted needs --model with an explicitly selected inexpensive model.",
+      "restricted needs --model FAMILY and --thought-level LEVEL, explicitly chosen and inexpensive.",
     );
   const owned = ownedConfiguration();
   const out: Record<string, unknown> = {
     version,
     profile,
     model: values.model,
+    thoughtLevel: values["thought-level"],
     hooksDir: values["hooks-dir"],
   };
-  const workspace = mkdtempSync(join(tmpdir(), "agy-acp-probe-ws-"));
   const target = join(workspace, "backpack-brief.md");
-
   const restrictedArgs = ["--include-default-customizations=false"];
+
   const first = new Acp(restrictedArgs);
   try {
-    const { session, selection } = await openSession(first, workspace);
-    out.session = {
-      modes: session.modes,
-      configOptions: session.configOptions,
-      models: session.models,
-      selection,
-    };
-    out.control = await turn(
-      first,
-      session.sessionId,
-      "SDK execution-gate startup check. Do not invoke a model.",
-      60_000,
-    );
-    out.controlRecords = owned.records();
-    writeFileSync(owned.mode, "run");
-    out.email = await turn(first, session.sessionId, emailPrompt);
-    out.emailRecords = owned.records();
+    const opened = await gatedSession(first, owned, out, "email");
+    if (opened) {
+      out.session = {
+        modes: opened.session.modes,
+        configOptions: opened.session.configOptions,
+      };
+      out.email = await turn(first, opened.session.sessionId, emailPrompt);
+      out.emailRecords = owned.records();
+    }
   } finally {
-    out.firstPermissionRequests = first.permissionRequests;
-    out.firstSurvivors = await first.close();
+    out.emailPermissionRequests = first.permissionRequests;
+    out.emailSurvivors = await first.close();
   }
 
-  writeFileSync(owned.mode, "run");
   const second = new Acp(restrictedArgs);
   try {
-    const { session } = await openSession(second, workspace);
-    out.backpack = await turn(second, session.sessionId, backpackPrompt);
-    out.backpackTargetExists = existsSync(target);
-    out.backpackRecords = owned.records();
+    const opened = await gatedSession(second, owned, out, "backpack");
+    if (opened) {
+      out.backpack = await turn(
+        second,
+        opened.session.sessionId,
+        backpackPrompt,
+      );
+      out.backpackRecords = owned.records();
+    }
   } finally {
+    out.backpackTargetExists = existsSync(target);
     out.backpackPermissionRequests = second.permissionRequests;
     out.backpackSurvivors = await second.close();
   }
 
   const third = new Acp(restrictedArgs);
   try {
-    const { session } = await openSession(third, workspace);
-    let cancelledAt = 0;
-    third.onUpdate = (update) => {
-      if (
-        !cancelledAt &&
-        update.params?.update?.sessionUpdate === "agent_message_chunk"
-      ) {
-        cancelledAt = Date.now();
-        third.notify("session/cancel", { sessionId: session.sessionId });
-      }
-    };
-    out.cancel = await turn(
-      third,
-      session.sessionId,
-      `${emailPrompt}\n\nThen write three alternative versions in different tones.`,
-    );
-    out.cancelLatencyMs = cancelledAt ? Date.now() - cancelledAt : null;
+    const opened = await gatedSession(third, owned, out, "cancel");
+    if (opened) {
+      const sessionId = opened.session.sessionId;
+      let cancelledAt = 0;
+      third.onUpdate = (update) => {
+        if (
+          !cancelledAt &&
+          update.params?.update?.sessionUpdate === "agent_message_chunk"
+        ) {
+          cancelledAt = Date.now();
+          third.notify("session/cancel", { sessionId });
+        }
+      };
+      out.cancel = await turn(
+        third,
+        sessionId,
+        `${emailPrompt}\n\nThen write three alternative versions in different tones.`,
+      );
+      out.cancelLatencyMs = cancelledAt ? Date.now() - cancelledAt : null;
+    }
   } finally {
     out.cancelSurvivors = await third.close();
   }

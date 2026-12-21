@@ -21,16 +21,19 @@ behind main and holds unrelated uncommitted work.
 **Slice 02 state.** The probe is `scripts/probes/antigravity-acp.ts`. Findings are in
 `docs/validation/antigravity-acp-probe-2026-12-21.md`:
 - agy is **1.6.1**, so production's 1.5.1 pin refuses this host.
-- `agy acp --login` exists and is discoverable as the `terminal-login` auth method.
+- `agy acp --login` exists, and the agent advertises it as the `terminal-login` auth
+  method.
 - `--gemini-dir` alone does **not** isolate the account: agy reads the shared OS keyring
-  over `/run/user/UID/bus`.
-- ACP looks up hooks and settings under `<gemini-dir>/<app-data-dir>/`, not `config/`.
-  Hook firing is unproven.
+  over `/run/user/UID/bus`. Two Phase A runs loaded the existing sign-in that way, with no
+  prompt and no model call.
+- In an unauthenticated session, ACP looked up hooks and settings under
+  `<gemini-dir>/<app-data-dir>/`, not `config/`. Hook firing is unproven.
 
 Phase B needs one of two user decisions: a fresh-profile Google login (which may
 overwrite the shared keyring entry), or authorized reuse of the existing keyring
-sign-in. It also needs an inexpensive 1.6.1 model choice and a decision on re-pinning
-or reinstalling 1.5.1. Then run `restricted --hooks-dir antigravity-acp`. That path,
+sign-in. It also needs an inexpensive 1.6.1 model family and thinking level, and a
+decision on re-pinning or reinstalling 1.5.1. Then run `restricted --hooks-dir
+antigravity-acp`, which gates each process with its own control turn. That path,
 including `--include-default-customizations=false`, has not run yet.
 
 Pick up at **slices 01, 03 and 04** and 02 Phase B: they are independent. 01 and 02 are probes
