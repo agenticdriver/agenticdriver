@@ -18,7 +18,7 @@ needs a person to approve it in a browser and is **pending**; its steps are belo
   `usage.hostId`, which turns on owned sign-in. It ran beside
   `agenticdriver-remote-testing` and the Looper pilot without touching either, and
   was stopped afterwards. The client ran on Prometheus over loopback.
-- **Connection:** the existing ChatGPT sign-in in `/home/hashim/.codex`
+- **Connection:** the existing ChatGPT sign-in in `~/.codex`
   (subscription `plus`, as the native runtime reports it), used as an
   `existing-session` instance.
 - **Runtime:** the qualified Codex CLI `0.157.0` from the remote-testing runtime,
@@ -27,19 +27,25 @@ needs a person to approve it in a browser and is **pending**; its steps are belo
 
 ## Checks
 
-| Check                                                      | Kind                  | Result                                                                                 |
-| ---------------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------- |
-| `codex login status` with `CODEX_HOME=/home/hashim/.codex` | connection, read-only | `Logged in using ChatGPT` before and after                                             |
-| `auth.json` mtime                                          | account unchanged     | `2026-12-18 23:05:02` before and after; the file was never opened                      |
-| `protocol().features`                                      | contract              | includes `provider-setup`                                                              |
-| Codex `providerDefinitions` methods                        | contract              | `codex-device` (`device-code`, `native-runtime`), then `existing-session`              |
-| `providerSetup({ action: "list" })`                        | contract              | `{ "version": 2, "attempts": [] }`                                                     |
-| `submit` for an unknown attempt ID                         | contract              | `SETUP_NOT_FOUND`; no attempt was created                                              |
-| Discovery refresh                                          | connection            | `CLI_CATALOG_AVAILABLE`, runtime `0.157.0`, signed in; 8 models including `gpt-6-luna` |
-| Second discovery call, no `auth.json` change               | watcher               | served from cache (same `checkedAt`)                                                   |
-| `gpt-6-luna` email-thread run                              | model execution       | completed, `finishReason: "stop"`                                                      |
+| Check                                           | Kind                  | Result                                                                                 |
+| ----------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------- |
+| `codex login status` with `CODEX_HOME=~/.codex` | connection, read-only | `Logged in using ChatGPT` before and after                                             |
+| `auth.json` mtime                               | account unchanged     | `2026-12-18 23:05:02` before and after; the file was never opened                      |
+| `protocol().features`                           | contract              | includes `provider-setup`                                                              |
+| Codex `providerDefinitions` methods             | contract              | `codex-device` (`device-code`, `native-runtime`), then `existing-session`              |
+| `providerSetup({ action: "list" })`             | contract              | `{ "version": 2, "attempts": [] }`                                                     |
+| `submit` for an unknown attempt ID              | contract              | `SETUP_NOT_FOUND`; no attempt was created                                              |
+| Discovery refresh                               | connection            | `CLI_CATALOG_AVAILABLE`, runtime `0.157.0`, signed in; 8 models including `gpt-6-luna` |
+| Second discovery call, no `auth.json` change    | watcher               | served from cache (same `checkedAt`)                                                   |
+| `gpt-6-luna` email-thread run                   | model execution       | completed, `finishReason: "stop"`                                                      |
 
-No sign-in attempt was started and no sign-in or sign-out was made.
+No sign-in attempt was started and no sign-in or sign-out was made. Afterwards
+the host's journal, `state/` and `config.json` contained no copy of the code sent
+with the unknown-attempt `submit`.
+
+The account now reports subscription `plus` and 8 models. The September note
+recorded a Pro session and nine Codex entries. The account and catalog have
+changed since then; this run used what the account reports today.
 
 ## Model run
 
@@ -77,6 +83,36 @@ It contains no token or credential. The test host's token stays on Prometheus.
 `npm run test:package`, which loads the installed adapter and reads its
 `package.json`, cover it.
 
+## Panel gate
+
+The panel was rendered in Chromium with the old bundle (`d516e38`) and the new
+one, from the same synthetic transport state. That transport stands in for the
+application backend; it is not a provider.
+
+- The device-code card is unchanged. In a crop of that card, the
+  compare-screenshots distance, grayscale difference and edge difference were all
+  zero.
+- The new browser-code card shows the vendor host, an "Open sign-in page" link, a
+  labelled paste box and a Submit button. Desktop and narrow widths were both
+  captured.
+- Operating it in the same harness: an empty submit is refused locally with no
+  request. A pasted code sends exactly
+  `{ action: "setup", request: { action: "submit", id, code } }`. Afterwards the
+  field is gone and the code is no longer in the DOM. A `javascript:` URL renders
+  neither a link nor a paste box.
+- The first unprimed critique found five problems, now fixed:
+  - Both cards had the same heading.
+  - The input had no visible label.
+  - The input and button heights differed.
+  - The placeholder was monospace.
+  - The hint opened with "Write only."
+- The final critique raised nothing about the changed card beyond delegated layout
+  choices, which were left as they are: Submit is emphasised while the field is
+  empty, and the stacked button is narrow at mobile width.
+- The other findings are in parts this slice did not change: the first card,
+  footer wrapping, "1 CONNECTED INSTANCES" and the details grid. All are also
+  visible in the old capture.
+
 ## Pending: fresh Codex device sign-in (needs a person)
 
 The slice asks for a real device sign-in into a fresh private account directory,
@@ -84,12 +120,12 @@ followed by a `gpt-6-luna` run on it and an external `codex logout` showing up i
 `status`. A person has to enter the device code in a browser, so none of this has
 run. The parent agent should run these steps with the user. They create a new
 profile under the test host's `provider-accounts/` and leave the existing
-`/home/hashim/.codex` sign-in alone.
+`~/.codex` sign-in alone.
 
 1. Start the test host again:
 
    ```sh
-   ssh prometheus 'cd ~/.local/share/agenticdriver/provider-harness-04 && systemd-run --user --unit=agenticdriver-provider-harness-04 --collect -p UMask=0077 -p WorkingDirectory=$PWD /home/hashim/.local/bin/node $PWD/node_modules/@agenticdriver/sdk/dist/cli.js serve --config $PWD/config.json --json'
+   ssh prometheus 'cd ~/.local/share/agenticdriver/provider-harness-04 && systemd-run --user --unit=agenticdriver-provider-harness-04 --collect -p UMask=0077 -p WorkingDirectory=$PWD ~/.local/bin/node $PWD/node_modules/@agenticdriver/sdk/dist/cli.js serve --config $PWD/config.json --json'
    ```
 
 2. Start the attempt. Show the user the URL and code it prints, then wait for
@@ -101,7 +137,7 @@ profile under the test host's `provider-accounts/` and leave the existing
    import { AgenticClient } from \"@agenticdriver/sdk/client\";
    const c = new AgenticClient({ url: \"http://127.0.0.1:17461/\", token: readFileSync(\"credentials/harness04.token\", \"utf8\").trim() });
    const m = await c.management();
-   let a = (await c.providerSetup({ action: \"start\", revision: m.revision, method: \"codex-device\", provider: { kind: \"codex\", id: \"prometheus-codex-fresh\", accountId: \"prometheus-codex-fresh-account\", reasoningEffort: \"medium\", binary: \"/home/hashim/.local/share/agenticdriver/remote-testing/runtime-0.2.0-alpha.5/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex\" } })).attempts[0];
+   let a = (await c.providerSetup({ action: \"start\", revision: m.revision, method: \"codex-device\", provider: { kind: \"codex\", id: \"prometheus-codex-fresh\", accountId: \"prometheus-codex-fresh-account\", reasoningEffort: \"medium\", binary: process.env.HOME + \"/.local/share/agenticdriver/remote-testing/runtime-0.2.0-alpha.5/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex\" } })).attempts[0];
    let shown = false;
    while ([\"starting\", \"waiting\", \"verifying\"].includes(a.phase)) {
      if (a.interaction?.type === \"device-code\" && !shown) { console.log(a.interaction.verificationUrl, a.interaction.userCode); shown = true; }
@@ -126,12 +162,28 @@ profile under the test host's `provider-accounts/` and leave the existing
 
 4. Add `prometheus-codex-fresh` to the `harness04` token's `providers` in
    `config.json` and restart the unit. Execution grants are loaded when the host
-   starts. Then rerun the email check against the new instance:
-   `sed -i 's/"prometheus-codex"/"prometheus-codex-fresh"/g' check.mjs && node check.mjs`.
-5. External logout check. This touches **only** the new profile. Run
-   `CODEX_HOME=<accountDirectory of prometheus-codex-fresh in config.json> <qualified codex> logout`,
-   then `node node_modules/@agenticdriver/sdk/dist/cli.js status --config config.json --json`
-   without restarting. Expect `prometheus-codex-fresh` to report
-   `CLI_AUTH_REQUIRED`.
+   starts. Then rerun the email check against the new instance. Its output goes
+   to a new receipt file, so the one recorded above is kept:
+   `sed -e 's/"prometheus-codex"/"prometheus-codex-fresh"/g' -e 's/"receipt.json"/"receipt-fresh.json"/' check.mjs > check-fresh.mjs && node check-fresh.mjs`.
+5. External logout check. This touches **only** the new profile.
+   `status` talks to the running host, and the discovery cache lasts 30 seconds,
+   so run all three steps as one command:
+
+   ```sh
+   ssh prometheus 'cd ~/.local/share/agenticdriver/provider-harness-04 && S="node node_modules/@agenticdriver/sdk/dist/cli.js status --config config.json --json" && $S && CODEX_HOME=$(node -e "console.log(require(\"./config.json\").providers.find(p=>p.id===\"prometheus-codex-fresh\").accountDirectory)") ~/.local/share/agenticdriver/remote-testing/runtime-0.2.0-alpha.5/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex logout && $S'
+   ```
+
+   Expect `prometheus-codex-fresh` to go from `CLI_CATALOG_AVAILABLE` to
+   `CLI_AUTH_REQUIRED`, with a new `checkedAt`, and no host restart.
+
 6. Stop the unit (`systemctl --user stop agenticdriver-provider-harness-04`) and
    add the results to this note.
+
+The installed SDK on Prometheus is the `4387b5b` pack. The commits after it change
+only the panel's URL guard and tests, so it is good enough for these steps. Repack
+it if the branch moves further.
+
+Left on Prometheus: `~/.local/share/agenticdriver/provider-harness-04`, which holds
+the installed pack, `config.json`, the test host's private token in
+`credentials/`, the usage log and the receipt. The transient unit is stopped and
+not enabled.
