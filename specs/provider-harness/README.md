@@ -12,29 +12,42 @@ Usage monitoring is out of scope: Usagestat owns it.
 
 ## Next Agent Prompt
 
-Status (2026-12-21): slices 01 and 02 are partly done; each is blocked on a user
-decision about a credential or account. 03 and 04 have not started. Base: `origin/main` `b64bac5`,
+Status (2026-12-21): slice 02 is done. Its verdict is **yes**: pre-execution denial
+holds over ACP on agy 1.6.1. Slice 01 is partial and blocked on an API credential. 03
+and 04 have not started. Base: `origin/main` `b64bac5`,
 worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
 `spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93 commits
 behind main and holds unrelated uncommitted work.
 
-**Slice 02 state.** The probe is `scripts/probes/antigravity-acp.ts`. Findings are in
-`docs/validation/antigravity-acp-probe-2026-12-21.md`:
-- agy is **1.6.1**, so production's 1.5.1 pin refuses this host.
-- `agy acp --login` exists, and the agent advertises it as the `terminal-login` auth
-  method.
-- `--gemini-dir` alone does **not** isolate the account: agy reads the shared OS keyring
-  over `/run/user/UID/bus`. Two Phase A runs loaded the existing sign-in that way, with no
-  prompt and no model call.
-- In an unauthenticated session, ACP looked up hooks and settings under
-  `<gemini-dir>/<app-data-dir>/`, not `config/`. Hook firing is unproven.
+**Slice 02 state (done).** The probe is `scripts/probes/antigravity-acp.ts`. Findings
+are in `docs/validation/antigravity-acp-probe-2026-12-21.md`.
 
-Phase B needs one of two user decisions: a fresh-profile Google login (which may
-overwrite the shared keyring entry), or authorized reuse of the existing keyring
-sign-in. It also needs an inexpensive 1.6.1 model family and thinking level, and a
-decision on re-pinning or reinstalling 1.5.1. Then run `restricted --hooks-dir
-antigravity-acp`, which gates each process with its own control turn. That path,
-including `--include-default-customizations=false`, has not run yet.
+Phase B ran on the installed agy **1.6.1**, as the user chose; the 1.5.1 baseline
+comparison is out of scope. It used `gemini-helium` at thinking level `low`. The account
+was the user's existing keyring sign-in, reached through a read-only `xdg-dbus-proxy`
+with a fresh `--gemini-dir` (user option B; no sign-in or sign-out).
+
+What it showed:
+- The owned hooks and rules fire under ACP from `<gemini-dir>/<app-data-dir>/hooks.json`.
+  They fire on the first prompt, not at `session/new`.
+- A blocked control turn with no text and `usage_update used: 0` came before
+  application content in every process.
+- The grounded email draft answered normally: 12,953 input / 274 output tokens.
+- The backpack `write_file` was denied by the `PreToolUse` hook before execution, with
+  no permission request. The target stayed absent. ACP still surfaces the denied
+  proposal as `tool_call` → `tool_call_update(failed)`.
+- `session/cancel` returned `cancelled`, and no process survived.
+
+Slice 08 must:
+- treat any ACP `tool_call` as a violation
+- mount the owned files read-only
+- pin and qualify 1.6.x
+- choose an account model: profiles do not isolate accounts, because agy reads the
+  shared OS keyring over `/run/user/UID/bus`. The probe's read-only Secret Service proxy
+  is one option.
+
+A fresh-profile login was not exercised (user decision), and `config/hooks.json` was not
+tested under a prompt.
 
 **Slice 01 state.** The probe is `scripts/probes/claude-agent-sdk.ts`. Findings are in
 `docs/validation/claude-agent-sdk-probe-2026-12-21.md`. Verdict: **partial**.
@@ -67,7 +80,8 @@ Findings for 06:
 - Drop `CLAUDE_CODE_ENTRYPOINT`, which is undocumented, for
   `CLAUDE_AGENT_SDK_CLIENT_APP`.
 
-Pick up at **slices 03 and 04**, 01's model runs and 02 Phase B: they are independent. 01 and 02 are probes
+Pick up at **slices 03 and 04** and 01's model runs: they are independent. 08 can start
+once 04 lands. 01 and 02 are probes
 that can kill or reshape the Claude and ACP branches; 03 proves the shared permission
 relay on Codex, which is already signed in and pinned; 04 generalizes the setup
 contract on the existing Codex device sign-in.
@@ -90,7 +104,7 @@ Update this section before you end your pass: status, next pickup, and the check
 ### Checklist
 
 - [ ] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md) (partial: pre-dispatch controls proven, [findings](../../docs/validation/claude-agent-sdk-probe-2026-12-21.md); model checks 1–4 await an API credential)
-- [ ] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md) (Phase A done: [findings](../../docs/validation/antigravity-acp-probe-2026-12-21.md); Phase B awaits account authorization)
+- [x] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md) (verdict yes: [findings](../../docs/validation/antigravity-acp-probe-2026-12-21.md); existing keyring sign-in reused instead of a fresh-profile login, by user decision)
 - [ ] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md)
 - [ ] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md)
 - [ ] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md)
@@ -219,10 +233,9 @@ These came from the drafts, not from the user:
 
 ## Open questions for the user
 
-1. May slice 02/08 reuse the existing local Antigravity sign-in, as the November
-   qualification did? Phase A found it lives in the shared OS keyring, not the profile
-   directory, so a fresh-profile login may replace it. Which accounts may be used for Grok Build, Copilot and
-   OpenCode? (Blocks 02's live part, 08–10.)
+1. Antigravity: answered for 02. The user authorized reusing the existing keyring
+   sign-in with a fresh profile, read-only. Slice 08's account model is still open.
+   Which accounts may be used for Grok Build, Copilot and OpenCode? (Blocks 10.)
 2. Claude sign-in entry point. Anthropic forbids apps offering Claude.ai login. The
    plan puts a "sign in" action that runs the unmodified `claude auth login` in the
    **host owner's** management panel/desktop only, never in a consumer app's UI, and

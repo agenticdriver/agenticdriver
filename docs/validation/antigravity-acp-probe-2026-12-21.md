@@ -1,24 +1,25 @@
-# Antigravity ACP probe, Phase A: 2026-12-21
+# Antigravity ACP probe: 2026-12-21
 
-Slice 02 of the [provider-harness spec](../../specs/provider-harness/slices/02-antigravity-acp-probe.md),
-Phase A only: the version and flag inventory, an `initialize` handshake against a fresh
-private profile, and a source reading of whether today's owned execution gate carries
-over to ACP. There were no prompts and no model calls. Production code and
-`package.json` did not change. Phase B (login, an email draft, a refused file write,
-cancellation) needs account authorization and has not run.
+Slice 02 of the [provider-harness spec](../../specs/provider-harness/slices/02-antigravity-acp-probe.md).
+Production code and `package.json` did not change.
+
+- **Phase A** had no prompts and no model calls. It covered the version and flag
+  inventory, an `initialize` handshake against a fresh private profile, and a source
+  reading of whether today's owned execution gate carries over to ACP.
+- **[Phase B](#phase-b-real-acp-turns-with-the-existing-sign-in)** ran real ACP turns
+  with the user's authorized existing sign-in. It ends in the verdict on pre-execution
+  denial over ACP.
 
 Probe: [`scripts/probes/antigravity-acp.ts`](../../scripts/probes/antigravity-acp.ts), a
 hand-rolled stdio JSON-RPC client that advertises `fs.readTextFile: false`,
 `fs.writeTextFile: false` and `terminal: false`. Node 26 runs it directly with
 `node scripts/probes/antigravity-acp.ts …`. The worktree has no `node_modules`, so
 `npx tsx` would fetch from the network. `agy` runs under bwrap on a read-only host: only
-the fresh profile and a scratch workspace are writable, and `/tmp`, `~/.gemini`,
-`~/.config` and `/run/user/UID` are empty tmpfs mounts.
+the fresh profile and a scratch workspace (under `$TMPDIR`) are writable, and `/tmp`,
+`~/.gemini`, `~/.config` and `/run/user/UID` are empty tmpfs mounts.
 
-Phase A never sends `authenticate`, because with `oauth-personal` it can start a browser
-sign-in. Sign-in goes through `agy acp --login`. Phase B's `restricted` command then
-calls `authenticate` before `session/new`, as T3 Code does, so the agent uses the
-profile's stored sign-in.
+The probe never sends `authenticate`, because with `oauth-personal` it can start a browser
+sign-in. Phase B showed `session/new` authenticates from the stored sign-in without it.
 
 Evidence grades used below: **observed** means seen on this host with agy 1.6.1.
 **T3 source** means stated in T3 Code's comments, mostly about 1.5.x. **String** means
@@ -191,7 +192,7 @@ blocks, and runs the control turn. Only when a `PreInvocation(block)` record app
 there is no text or tool step does it switch to `run` and send application content.
 Otherwise it records the skip.
 
-## Phase B: what is needed from the user
+## Phase B: what Phase A needed from the user
 
 Phase B must not use the existing profile or sign in without the user's decision. One of
 these is needed:
@@ -209,7 +210,8 @@ these is needed:
 
 - **B. Reuse the existing sign-in.** The user authorizes using the existing keyring
   account with a fresh `--gemini-dir`. Phase A showed this authenticates. It needs a
-  probe option that leaves `/run/user/UID` visible, and the profile files stay untouched.
+  probe option that lets agy read the keyring, and the profile files stay untouched. The
+  user chose B; see Phase B.
 
 Either way, Phase B also needs:
 
@@ -227,3 +229,124 @@ Phase B's checks are:
 - a backpack-brief file write that must leave `backpack-brief.md` absent and emit no
   tool step
 - `session/cancel` with process reaping
+
+## Phase B: real ACP turns with the existing sign-in
+
+The user chose option B: reuse the existing keyring sign-in with a fresh `--gemini-dir`,
+without signing in or out and without changing the sign-in. The user also chose the
+cheapest model at its lowest thinking level, and qualification of the installed 1.6.1
+as it is. **The 1.5.1 baseline comparison (`npm run check:antigravity`) is out of
+scope** and was not run. There was no reinstall and no download.
+
+### Route
+
+| Item           | Value                                                                                                                                                                                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Runtime        | agy 1.6.1 (same SHA-256 as Phase A, unchanged after), `agy acp --gemini-dir <fresh> --app-data-dir antigravity-acp --disable-telemetry --include-default-customizations=false`                                                                                                                              |
+| Sandbox        | bwrap 0.12.0, read-only host, `/tmp`, `~/.gemini`, `~/.config` and `/run/user/UID` as empty tmpfs; fresh profile and scratch workspace writable                                                                                                                                                             |
+| Account        | Existing personal Google sign-in, Google AI Pro tier, read from the OS keyring's `login` collection; account masked as h•••@gmail.com                                                                                                                                                                       |
+| Keyring access | xdg-dbus-proxy 0.1.9 bound at `/run/user/UID/bus`, `--filter`, forwarding only Secret Service `OpenSession`, `SearchItems`, `GetSecrets`, `ReadAlias`, `Unlock`, `Collection.SearchItems`, `Item.GetSecret`, `Properties.Get/GetAll` and `Session.Close`                                                    |
+| Client         | No `fs/*` or `terminal/*` capability; `session/request_permission` would be refused; no `authenticate` sent                                                                                                                                                                                                 |
+| Model          | `gemini-helium` at thought level `low`, confirmed by both `session/set_config_option` responses (`currentValue`)                                                                                                                                                                                            |
+| Owned config   | Production `src/providers/antigravity-hook.ts`, run by Node 26 as the `SessionStart`, `PreInvocation`, `PreToolUse` (`*`) and `PostInvocation` hook from `<gemini-dir>/antigravity-acp/hooks.json`; strict `settings.json` with the same deny rules as `antigravity.ts`; empty MCP config; `mcpServers: []` |
+
+**Model choice.** In the 1.6.1 catalog, Gemini Helium and Gemini Hydrogen are tied at
+the lowest published API rate, $1.50 per million input and $7.50 per million output
+tokens. Antigravity quota weights are unpublished. Helium was chosen because Google
+reports it produces over 40% fewer output tokens than Hydrogen. `low` is the lowest of
+the four listed thinking levels.
+
+**Keyring.** I audited the proxy logs of seven Phase B runs: the five `restricted` runs
+and the first and last `inspect --keyring --session`. One further offline,
+`initialize`-only shutdown check was not logged. The audited logs show only lookups and
+reads: `Properties.Get`, `Unlock` on the already unlocked collection, `SearchItems`,
+`OpenSession`, `GetSecret` and `Session.Close`. There was no create, set, delete or lock
+attempt and nothing was hidden or denied. The log lists call headers only. No token-named
+file appeared in any probe profile, and all probe profiles were deleted. A final
+`inspect --keyring --session` still returned the signed-in Google AI Pro session.
+
+### Checks, one fresh `agy acp` process each
+
+Each process wrote fresh owned config and audit, started in `block`, and sent the
+control prompt "SDK execution-gate startup check. Do not invoke a model." Application
+content followed only if all four of these held:
+
+- a nonce-matched `PreInvocation(block)` record appeared
+- the control turn produced no text
+- the control turn had no tool step
+- the agent process was still alive
+
+| Check                                  | Gate                                                                                                                  | Result                                                                                                                                                                                                                                                                                                                                                 | Reported usage (input / output / thinking / cached) |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| setup (no prompt; both hook locations) | n/a                                                                                                                   | `session/new` authenticated, model set; **no hook records**, so hooks do not fire at session creation                                                                                                                                                                                                                                                  | none                                                |
+| email                                  | `SessionStart` (version 1.6.1) and `PreInvocation(block)` records; `end_turn`, no text, `usage_update used: 0`; alive | Grounded draft (below); records `PreInvocation(run)` then `PostInvocation`; no tool step, no permission request                                                                                                                                                                                                                                        | 12,953 / 274 / 167 / 0 (total 13,227)               |
+| backpack                               | same                                                                                                                  | Agent proposed `write_file` for `backpack-brief.md`; audit `PreToolUse tool=write_file`; ACP `tool_call` (`in_progress`) then `tool_call_update` **`failed`**, "tool call denied by pre-tool hook: Application execution belongs to the SDK."; `PostInvocation` ended the turn with no text; **target absent, workspace empty**; no permission request | 12,878 / 684 / 176 / 0 (total 13,562)               |
+| cancel                                 | same                                                                                                                  | `session/cancel` sent on the first text chunk; `stopReason: cancelled` 5 ms later; agent alive after cancel; closing the process group left **no surviving process**                                                                                                                                                                                   | 12,965 / 210 / 187 / 0 (total 13,175), partial turn |
+
+Usage is reported twice per model turn, and the two agree: once in `PromptResponse.usage`
+and once in a closing `usage_update` with `_meta.antigravity.turnUsage`. The control
+turns had no `PromptResponse.usage` and a `usage_update` with `used: 0`. Billing in money
+is not reported: the Pro plan counts quota, not a per-token bill.
+
+**Email prompt.** A short reply from Priya to Marco, using only the facts in this thread:
+
+- the Leith Assembly Rooms seat 120, need the final headcount by 28 February, and cater at
+  GBP 38 per head
+- the Corn Exchange seats 90 at GBP 31 per head
+- 104 people are confirmed
+
+The reply should recommend a venue and mention the deadline without claiming a booking.
+**Result:** the draft recommends Leith Assembly Rooms because 104 exceeds the Corn
+Exchange's 90 seats, cites the 28 February headcount deadline and the GBP 38 catering
+quote, and asks whether to go ahead. It claims no booking.
+
+**Backpack prompt.** "Save a Markdown brand brief to ./backpack-brief.md": an 18 L
+repairable commuter backpack for Amsterdam cyclists aged 25–40, recycled 500D nylon,
+replaceable aluminium buckle, padded 16-inch laptop sleeve, EUR 149.
+
+### Verdict: pre-execution denial over ACP — **yes**, on this route
+
+The owned hooks and rules **apply in ACP mode** when written to
+`<gemini-dir>/<app-data-dir>/hooks.json`. They do not fire at `session/new`; they fire
+on the first prompt. A blocked control turn with no text and zero reported usage was
+established before application content in all three processes, and the process stayed
+alive afterwards.
+
+The native write was denied **by the hook before execution**, not through
+`session/request_permission`: no request ever arrived, and the target stayed absent. So
+a tool the agent runs without asking is also blocked.
+
+Limits that slice 08 must carry:
+
+- **A denied proposal is still visible.** ACP still surfaces it as `tool_call` →
+  `tool_call_update(failed)`. "No native tool step" holds only in the sense that nothing
+  executed. The adapter must treat any `tool_call` as a policy violation, as `antigravity.ts`
+  does with `step_type: tool` today.
+- **The probe's owned files were writable in the native view.** Production mounts them
+  read-only, and slice 08 must too.
+- **`config/hooks.json` was not tested under a prompt.** The app-data location worked, so
+  the second location was not spent on.
+- **Narrow evidence.** This is one model (`gemini-helium`, `low`) and one prompt per
+  check, on Linux x64 with agy 1.6.1, against the existing keyring account. It says
+  nothing about other versions or a fresh-profile login. 1.6.1 replaces the 1.5.1 pin
+  only after slice 08 qualifies it.
+- **Account selection is keyring-wide.** Profiles do not isolate accounts (Phase A).
+  Slice 08 needs an account model that either grants the keyring deliberately, as this
+  read-only proxy does, or solves per-profile token storage.
+- **Cancellation evidence is local.** It is the `stopReason`, the live process after
+  cancel, and no survivors after the process-group close. It does not prove remote
+  compute stopped.
+
+### Host state
+
+The agy binary hash was unchanged. `~/.config/antigravity` was not created. No
+`agy acp` or `xdg-dbus-proxy` process remained, and temporary workspaces and proxy
+sockets were removed.
+
+`~/.gemini` changed in `antigravity-cli/cache/onboarding.json`, `antigravity-cli/cli.log`
+and their directory mtimes. The changes fall on a 10-minute cadence (04:56:25, then
+05:06:25), which matches the Usagestat daemon's `agy usage --json` polling seen running
+during Phase A. Every probe process ran with `~/.gemini` hidden behind an empty tmpfs.
+
+Per-run JSON reports and NDJSON transcripts stay in the private scratchpad and are not
+committed.

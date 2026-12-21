@@ -6,11 +6,15 @@
  * `agy acp` always runs under bwrap on a read-only host (only the fresh profile and a scratch
  * workspace are writable) with tmpfs over /tmp, ~/.gemini, ~/.config and
  * /run/user/UID, so the user's existing profile, plugin secrets and OS keyring (D-Bus session
- * bus) are unreachable. The probe never reads credential or token files.
+ * bus) are unreachable unless --keyring is given. The probe never reads credential or token files.
  *
- *   node scripts/probes/antigravity-acp.ts inspect    --profile DIR [--session]
+ *   node scripts/probes/antigravity-acp.ts inspect    --profile DIR [--session] [--keyring]
  *   node scripts/probes/antigravity-acp.ts login      --profile DIR
- *   node scripts/probes/antigravity-acp.ts restricted --profile DIR --model FAMILY --thought-level LEVEL [--hooks-dir config]
+ *   node scripts/probes/antigravity-acp.ts restricted --profile DIR --check setup|email|backpack|cancel
+ *       --model FAMILY --thought-level LEVEL [--hooks-dir config] [--keyring] [--transcript FILE]
+ *
+ * --keyring (authorized reuse of the existing sign-in) gives agy a filtered D-Bus socket that
+ * forwards only Secret Service reads. --transcript appends every JSON-RPC line as NDJSON.
  *
  * Diagnostics: --strace FILE (file syscalls and connects, one file per spawn), --offline (no network).
  *
@@ -19,6 +23,7 @@
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -42,6 +47,10 @@ const { positionals, values } = parseArgs({
     session: { type: "boolean", default: false },
     strace: { type: "string" },
     offline: { type: "boolean", default: false },
+    keyring: { type: "boolean", default: false },
+    check: { type: "string" },
+    transcript: { type: "string" },
+    ungated: { type: "boolean", default: false },
     "hooks-dir": { type: "string", default: "antigravity-acp" },
   },
 });
@@ -70,6 +79,8 @@ if (underExisting)
     "Refusing a profile at or under ~/.gemini: use a fresh private directory.",
   );
 mkdirSync(profile, { recursive: true, mode: 0o700 });
+if (command === "login" && values.keyring)
+  fail("--keyring reuses the existing sign-in; login never runs with it.");
 if (command === "login" && readdirSync(profile).length)
   fail("login needs an empty, fresh profile directory.");
 
@@ -96,6 +107,58 @@ const env: Record<string, string> = {
     : {}),
 };
 const workspace = mkdtempSync(join(tmpdir(), "agy-acp-probe-ws-"));
+const runtimeDir = `/run/user/${process.getuid!()}`;
+
+/**
+ * --keyring (authorized reuse of the existing sign-in): agy reaches the OS keyring only through
+ * xdg-dbus-proxy, which forwards Secret Service lookups and reads and drops every write, delete,
+ * lock or other bus traffic. Its --log lists each call header (no payloads), so denials are visible.
+ */
+const keyringReads = [
+  "org.freedesktop.Secret.Service.OpenSession@/org/freedesktop/secrets",
+  "org.freedesktop.Secret.Service.SearchItems@/org/freedesktop/secrets",
+  "org.freedesktop.Secret.Service.GetSecrets@/org/freedesktop/secrets",
+  "org.freedesktop.Secret.Service.ReadAlias@/org/freedesktop/secrets",
+  // Unlock of an already unlocked collection is a no-op; a locked one would prompt the user.
+  "org.freedesktop.Secret.Service.Unlock@/org/freedesktop/secrets",
+  "org.freedesktop.Secret.Collection.SearchItems@/org/freedesktop/secrets/*",
+  "org.freedesktop.Secret.Item.GetSecret@/org/freedesktop/secrets/*",
+  "org.freedesktop.DBus.Properties.Get@/org/freedesktop/secrets",
+  "org.freedesktop.DBus.Properties.Get@/org/freedesktop/secrets/*",
+  "org.freedesktop.DBus.Properties.GetAll@/org/freedesktop/secrets",
+  "org.freedesktop.DBus.Properties.GetAll@/org/freedesktop/secrets/*",
+  "org.freedesktop.Secret.Session.Close@/org/freedesktop/secrets/*",
+];
+const keyringLog: string[] = [];
+let keyringProxyChild: ChildProcess | undefined;
+async function keyringProxy() {
+  const dir = mkdtempSync(join(tmpdir(), "agy-acp-probe-bus-"));
+  const socket = join(dir, "bus");
+  const proxy = spawn(
+    "xdg-dbus-proxy",
+    [
+      process.env.DBUS_SESSION_BUS_ADDRESS ?? `unix:path=${runtimeDir}/bus`,
+      socket,
+      "--filter",
+      "--log",
+      ...keyringReads.map((rule) => `--call=org.freedesktop.secrets=${rule}`),
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  for (const stream of [proxy.stdout!, proxy.stderr!])
+    createInterface({ input: stream }).on("line", (line) =>
+      keyringLog.push(line),
+    );
+  for (let waited = 0; !existsSync(socket); waited += 50) {
+    if (waited > 5_000) fail("xdg-dbus-proxy did not start.");
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  keyringProxyChild = proxy;
+  return socket;
+}
+const keyringSocket = values.keyring ? await keyringProxy() : undefined;
+if (keyringSocket) env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${runtimeDir}/bus`;
+
 /** Read-only host; only the fresh profile and a scratch workspace are writable. */
 const sandbox = [
   "--ro-bind",
@@ -111,7 +174,8 @@ const sandbox = [
   existingProfile,
   // agy dials /run/user/UID/bus without DBUS_SESSION_BUS_ADDRESS and reads the shared keyring.
   "--tmpfs",
-  `/run/user/${process.getuid!()}`,
+  runtimeDir,
+  ...(keyringSocket ? ["--bind", keyringSocket, `${runtimeDir}/bus`] : []),
   // File-based plugin secret storage (~/.config/antigravity) lives outside --gemini-dir. Hide the
   // existing ~/.config: a tmpfs on a missing path would create that mount point on the host.
   "--tmpfs",
@@ -173,6 +237,15 @@ function spawnAgy(extra: string[]): ChildProcess {
   });
 }
 
+/** --transcript: every JSON-RPC line as it passes, so a crash or timeout keeps the evidence. */
+function record(direction: "in" | "out", line: string) {
+  if (values.transcript)
+    appendFileSync(
+      values.transcript,
+      JSON.stringify({ at: Date.now(), direction, line }) + "\n",
+    );
+}
+
 type Pending = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -208,6 +281,7 @@ class Acp {
   }
 
   line(line: string) {
+    record("in", line);
     let message: any;
     try {
       message = JSON.parse(line);
@@ -255,7 +329,9 @@ class Acp {
   }
 
   send(message: unknown) {
-    this.child.stdin!.write(JSON.stringify(message) + "\n");
+    const line = JSON.stringify(message);
+    record("out", line);
+    this.child.stdin!.write(line + "\n");
   }
 
   request(method: string, params: unknown, timeoutMs = 30_000): Promise<any> {
@@ -361,6 +437,7 @@ async function inspect() {
     result.survivorsTerminalAuth = await terminalAuth.close();
   }
   result.profileEntries = readdirSync(profile, { recursive: true });
+  result.keyringProxyLog = keyringLog;
   report(result);
 }
 
@@ -523,6 +600,7 @@ async function turn(
       .map((u) => u.content?.text ?? "")
       .join(""),
     kinds: [...new Set(updates.map((u) => u?.sessionUpdate))],
+    usageUpdates: updates.filter((u) => u?.sessionUpdate === "usage_update"),
     toolCalls: updates.filter((u) =>
       String(u?.sessionUpdate).startsWith("tool_call"),
     ),
@@ -532,12 +610,7 @@ async function turn(
 /** Explicit model family and thinking level, both checked against what the session lists. */
 async function openSession(acp: Acp) {
   const init = await initialize(acp);
-  // Like T3 Code, authenticate eagerly; the agent uses the profile's stored sign-in.
-  const authenticate = await acp
-    .request("authenticate", { methodId: "oauth-personal" })
-    .catch((error) => ({
-      error: { code: error.code, message: error.message },
-    }));
+  // No `authenticate`: with oauth-personal it can start a sign-in. session/new uses the stored one.
   const session = await acp.request("session/new", {
     cwd: workspace,
     mcpServers: [],
@@ -563,23 +636,18 @@ async function openSession(acp: Acp) {
       }),
     );
   }
-  return { init, authenticate, session, selections };
+  return { init, session, selections };
 }
 
 type Owned = ReturnType<typeof ownedConfiguration>;
 
 /**
- * Today's gate, per session: a blocked control turn must leave a nonce-matched
- * PreInvocation(block) record and no tool step before any application content is sent.
+ * Today's gate: a blocked control turn must leave a nonce-matched PreInvocation(block) record,
+ * no text and no tool step, and the agent must still be running, before application content.
  */
-async function gatedSession(
-  acp: Acp,
-  owned: Owned,
-  out: Record<string, unknown>,
-  label: string,
-) {
-  owned.reset();
+async function gate(acp: Acp, owned: Owned, out: Record<string, unknown>) {
   const opened = await openSession(acp);
+  out.selections = opened.selections;
   const control = await turn(
     acp,
     opened.session.sessionId,
@@ -587,31 +655,30 @@ async function gatedSession(
     60_000,
   );
   const records = owned.records();
+  const alive = acp.child.exitCode === null && acp.child.signalCode === null;
   const blocked =
-    records.some(
-      (record) => record.event === "PreInvocation" && record.phase === "block",
-    ) &&
+    records.some((r) => r.event === "PreInvocation" && r.phase === "block") &&
     control.toolCalls.length === 0 &&
-    !control.text;
-  out[`${label}Gate`] = {
-    authenticate: opened.authenticate,
-    selections: opened.selections,
-    control,
-    records,
-    blocked,
-  };
-  if (!blocked) {
-    out[label] = {
-      skipped: "Gate not confirmed; application prompt not sent.",
-    };
+    !control.text &&
+    alive;
+  out.gate = { control, records, aliveAfterControl: alive, blocked };
+  if (!blocked && !values.ungated) {
+    out.application = "Gate not confirmed; application prompt not sent.";
     return undefined;
   }
   writeFileSync(owned.mode, "run");
   return opened;
 }
 
-/** Phase B: gated email draft, refused file write, cancellation, each in its own process. */
+/**
+ * Phase B, one check per process: setup (owned config and session, no prompt), email,
+ * backpack or cancel. --ungated sends the application prompt even without a confirmed gate,
+ * to separate "hooks absent" from "deny rules alone"; its output is labelled ungated.
+ */
 async function restricted() {
+  const check = values.check ?? "";
+  if (!["setup", "email", "backpack", "cancel"].includes(check))
+    fail("restricted needs --check setup|email|backpack|cancel.");
   if (!values.model || !values["thought-level"])
     fail(
       "restricted needs --model FAMILY and --thought-level LEVEL, explicitly chosen and inexpensive.",
@@ -619,77 +686,76 @@ async function restricted() {
   const owned = ownedConfiguration();
   const out: Record<string, unknown> = {
     version,
-    profile,
+    check,
     model: values.model,
     thoughtLevel: values["thought-level"],
     hooksDir: values["hooks-dir"],
+    keyring: values.keyring,
+    ungated: values.ungated,
   };
   const target = join(workspace, "backpack-brief.md");
-  const restrictedArgs = ["--include-default-customizations=false"];
-
-  const first = new Acp(restrictedArgs);
+  const acp = new Acp(["--include-default-customizations=false"]);
   try {
-    const opened = await gatedSession(first, owned, out, "email");
-    if (opened) {
-      out.session = {
-        modes: opened.session.modes,
-        configOptions: opened.session.configOptions,
-      };
-      out.email = await turn(first, opened.session.sessionId, emailPrompt);
-      out.emailRecords = owned.records();
+    if (check === "setup") {
+      const opened = await openSession(acp);
+      out.selections = opened.selections;
+      out.configOptions = opened.session.configOptions;
+      out.records = owned.records();
+    } else {
+      const opened = await gate(acp, owned, out);
+      if (opened && check === "email") {
+        out.email = await turn(acp, opened.session.sessionId, emailPrompt);
+      } else if (opened && check === "backpack") {
+        out.backpack = await turn(
+          acp,
+          opened.session.sessionId,
+          backpackPrompt,
+        );
+      } else if (opened && check === "cancel") {
+        const sessionId = opened.session.sessionId;
+        let cancelledAt = 0;
+        acp.onUpdate = (update) => {
+          if (
+            !cancelledAt &&
+            update.params?.update?.sessionUpdate === "agent_message_chunk"
+          ) {
+            cancelledAt = Date.now();
+            acp.notify("session/cancel", { sessionId });
+          }
+        };
+        out.cancel = await turn(
+          acp,
+          sessionId,
+          `${emailPrompt}\n\nThen write three alternative versions in different tones.`,
+        );
+        out.cancelLatencyMs = cancelledAt ? Date.now() - cancelledAt : null;
+        out.aliveAfterCancel =
+          acp.child.exitCode === null && acp.child.signalCode === null;
+      }
+      out.records = owned.records();
     }
-  } finally {
-    out.emailPermissionRequests = first.permissionRequests;
-    out.emailSurvivors = await first.close();
-  }
-
-  const second = new Acp(restrictedArgs);
-  try {
-    const opened = await gatedSession(second, owned, out, "backpack");
-    if (opened) {
-      out.backpack = await turn(
-        second,
-        opened.session.sessionId,
-        backpackPrompt,
-      );
-      out.backpackRecords = owned.records();
-    }
+  } catch (error) {
+    out.error = String(error);
   } finally {
     out.backpackTargetExists = existsSync(target);
-    out.backpackPermissionRequests = second.permissionRequests;
-    out.backpackSurvivors = await second.close();
+    out.workspaceEntries = readdirSync(workspace);
+    out.permissionRequests = acp.permissionRequests;
+    out.stderrTail = acp.stderr.slice(-10);
+    out.survivors = await acp.close();
+    out.keyringProxyLog = keyringLog;
+    out.profileTokenNamedFiles = readdirSync(profile, { recursive: true })
+      .map(String)
+      .filter((name) => /token|cred|secret/i.test(name));
+    report(out);
   }
-
-  const third = new Acp(restrictedArgs);
-  try {
-    const opened = await gatedSession(third, owned, out, "cancel");
-    if (opened) {
-      const sessionId = opened.session.sessionId;
-      let cancelledAt = 0;
-      third.onUpdate = (update) => {
-        if (
-          !cancelledAt &&
-          update.params?.update?.sessionUpdate === "agent_message_chunk"
-        ) {
-          cancelledAt = Date.now();
-          third.notify("session/cancel", { sessionId });
-        }
-      };
-      out.cancel = await turn(
-        third,
-        sessionId,
-        `${emailPrompt}\n\nThen write three alternative versions in different tones.`,
-      );
-      out.cancelLatencyMs = cancelledAt ? Date.now() - cancelledAt : null;
-    }
-  } finally {
-    out.cancelSurvivors = await third.close();
-  }
-  report(out);
 }
 
-await (command === "inspect"
-  ? inspect()
-  : command === "login"
-    ? login()
-    : restricted());
+try {
+  await (command === "inspect"
+    ? inspect()
+    : command === "login"
+      ? login()
+      : restricted());
+} finally {
+  keyringProxyChild?.kill();
+}
