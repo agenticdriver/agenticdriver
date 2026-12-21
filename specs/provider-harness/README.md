@@ -14,8 +14,8 @@ Usage monitoring is out of scope: Usagestat owns it.
 
 Status (2026-12-21): slice 02's probe has answered its question. Pre-execution denial
 over ACP on agy 1.6.1 holds **through the owned hooks**; the strict-settings layer is
-unverified, and two checks move to 08. Slice 01 is partial and blocked on an API credential. 03
-and 04 have not started. Base: `origin/main` `b64bac5`,
+unverified, and two checks move to 08. Slice 01's answer is **yes on the Claude Max
+subscription**; API-key mode is pending. 03 and 04 have not started. Base: `origin/main` `b64bac5`,
 worktree `/mnt/shared/Git/agenticdriver-provider-harness`, branch
 `spec/provider-harness`. Do not work on the `sdk-roadmap` checkout: it is 93 commits
 behind main and holds unrelated uncommitted work.
@@ -58,24 +58,22 @@ Slice 08 must:
 this probe only.
 
 **Slice 01 state.** The probe is `scripts/probes/claude-agent-sdk.ts`. Findings are in
-`docs/validation/claude-agent-sdk-probe-2026-12-21.md`. Verdict: **partial**.
-- Before dispatch, the restricted controls hold. On Prometheus, SDK **0.3.282** drove
-  the pinned 2.1.282 binary with every `claudeArguments()` control; six of them pass
-  through `extraArgs`. With the prompt withheld, it proved the inventory: no built-in
-  tools, MCP, hooks, commands or memory, or exactly the one owned MCP tool.
-- Every inventory signal had a positive control: it registered once its restriction was
-  lifted.
-- Checks 1–4 sent no prompt: no Anthropic API key or `apiKeyRef` host config was found
-  on either machine, and the November one-use secret is gone. So the literature
-  answer, proposal capture, write refusal and
-  cancellation mid-turn are unproven, and 06 stays blocked.
-- To finish: the user supplies a key through `request_secret` and chooses either piping
-  it to Prometheus over SSH stdin (`--api-key-file /dev/stdin`) or a local run on the
-  same-SHA binary.
-- The `prometheus-claude` provider's account directory is Prometheus's default
-  `~/.claude`. It now reports signed in (claude.ai, max), not signed out. It was not
-  used; using it would be a billing-mode change that needs
-  the user's authorization.
+`docs/validation/claude-agent-sdk-probe-2026-12-21.md`.
+- **Subscription billing: yes.** The user approved using the `prometheus-claude`
+  account, Prometheus's default `~/.claude` (claude.ai, Max). On it, SDK **0.3.282**
+  drove the pinned 2.1.282 binary with every `claudeArguments()` control and
+  `claude-haiku-4-5-20251001`. Six of those controls pass through `extraArgs`.
+- All five checks passed: inventory proven before dispatch, with a positive control for
+  each signal; the literature answer; proposal capture with the process group reaped
+  before any MCP answer or continuation; the write request refused, with no file and no
+  tool step; and cancellation mid-turn reaping the group.
+- Seven prompts were sent. The account was read only through `auth status` and SDK
+  initialization, and was unchanged afterwards.
+- **API-key billing: pending**, deferred by the user. Only its zero-prompt checks ran;
+  no key exists in any store.
+- To finish it: the user supplies a key through `request_secret` and chooses either
+  piping it to Prometheus over SSH stdin (`--api-key-file /dev/stdin`) or a local run
+  on the same-SHA binary.
 
 Findings for 06:
 - Pin the SDK exactly. Argv and environment drift between releases against the same
@@ -84,11 +82,19 @@ Findings for 06:
   names. This is input to open question 3.
 - Supply a detached `spawnClaudeCodeProcess` and kill the process group. The SDK's
   default spawn shares the parent's group, and a descendant can outlive `close()`.
-- Keep the `system/init` tools check.
+- Keep the `system/init` tools check, and wait for owned MCP servers to leave
+  `pending` before checking for `connected`.
+- Stop parsing at the bridge interrupt. Claude Code then emits an error tool result
+  ("Connection closed") for the killed helper's call, which must not be read as an MCP
+  answer.
+- The model can falsely claim an effect ("Saved to …"). Never surface prose as evidence
+  that something happened.
 - Drop `CLAUDE_CODE_ENTRYPOINT`, which is undocumented, for
   `CLAUDE_AGENT_SDK_CLIENT_APP`.
 
-Pick up at **slices 03 and 04** and 01's model runs: they are independent. 08 can start
+Pick up at **slices 03 and 04**, which are independent; 05 follows 04. 06 has its
+parity "yes" for subscription billing. Its API-billing verification waits on 01's
+pending API-key run. 08 can start
 once 04 lands. 01 and 02 are probes
 that can kill or reshape the Claude and ACP branches; 03 proves the shared permission
 relay on Codex, which is already signed in and pinned; 04 generalizes the setup
@@ -111,7 +117,7 @@ Update this section before you end your pass: status, next pickup, and the check
 
 ### Checklist
 
-- [ ] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md) (partial: pre-dispatch controls proven, [findings](../../docs/validation/claude-agent-sdk-probe-2026-12-21.md); model checks 1–4 await an API credential)
+- [x] 01 Claude Agent SDK restricted-parity probe — [slice](slices/01-claude-sdk-restricted-probe.md) (subscription: yes; API-key mode pending; [findings](../../docs/validation/claude-agent-sdk-probe-2026-12-21.md))
 - [x] 02 Antigravity ACP login and restricted-enforcement probe — [slice](slices/02-antigravity-acp-probe.md) (probe answered — denial holds through the owned hooks: [findings](../../docs/validation/antigravity-acp-probe-2026-12-21.md); fresh-profile login and settings-layer enforcement move to 08)
 - [ ] 03 Permission relay and Codex workspace mode — [slice](slices/03-permission-relay-codex-workspace.md)
 - [ ] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md)

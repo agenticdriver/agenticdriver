@@ -74,8 +74,8 @@ const sdkRoot = join(values.sdk!, "node_modules/@anthropic-ai/claude-agent-sdk")
 /** The slice of the SDK 0.3.282 `Query` surface this probe uses; the SDK is not a repo dependency. */
 interface SdkQuery extends AsyncIterable<Record<string, unknown>> {
   initializationResult(): Promise<{
-    account?: { email?: string; subscriptionType?: string; tokenSource?: string; apiKeySource?: string; apiProvider?: string };
-    models: { value: string }[];
+    account?: { email?: string; organization?: string; subscriptionType?: string; tokenSource?: string; apiKeySource?: string; apiProvider?: string };
+    models: { value: string; resolvedModel?: string }[];
   }>;
   mcpServerStatus(): Promise<{ name: string; status: string; scope?: string }[]>;
   getContextUsage(options: { detail: "full" }): Promise<{
@@ -141,6 +141,24 @@ async function snapshot(root: string): Promise<string[]> {
 const groupMembers = (pgid: number): string[] => {
   try {
     return execFileSync("ps", ["-o", "pid=,comm=", "-g", String(pgid)], { encoding: "utf8" }).trim().split("\n").filter(Boolean).map((l) => l.trim());
+  } catch {
+    return [];
+  }
+};
+/** A process and all its live descendants (zombies excluded). */
+const tree = (root: number): number[] => {
+  const out = [root];
+  for (let i = 0; i < out.length; i++)
+    try {
+      out.push(...execFileSync("ps", ["-o", "pid=", "--ppid", String(out[i])], { encoding: "utf8" }).trim().split(/\s+/).filter(Boolean).map(Number));
+    } catch {
+      /* No children. */
+    }
+  return out;
+};
+const live = (pids: number[]): number[] => {
+  try {
+    return execFileSync("ps", ["-o", "pid=,stat=", "-p", pids.join(",")], { encoding: "utf8" }).trim().split("\n").map((l) => l.trim().split(/\s+/)).filter((c) => c[0] && !c[1]?.startsWith("Z")).map((c) => Number(c[0]));
   } catch {
     return [];
   }
@@ -297,7 +315,31 @@ async function session(name: string, tools?: { name: string; description: string
   const consumed = (async () => {
     try {
       for await (const message of q as AsyncIterable<Record<string, unknown>>) {
+        message._receivedAt = Date.now();
         messages.push(message);
+        // Parity with createCliStream(): owned MCP tool use feeds the bridge; anything else stops.
+        const violation = (why: string) => {
+          record.policyViolation ??= why;
+          stopGroup();
+          abortController.abort();
+        };
+        const content = ((message.message as { content?: unknown } | undefined)?.content ?? []) as Record<string, unknown>[];
+        if (message.type === "assistant" && Array.isArray(content))
+          for (const block of content) {
+            if (block.type !== "tool_use" && block.type !== "server_tool_use") continue;
+            const name = String(block.name);
+            if (!bridge || block.type !== "tool_use" || !name.startsWith(`mcp__${bridge.name}__`)) violation(`native tool use: ${name}`);
+            else
+              try {
+                bridge.started({ id: block.id, server: bridge.name, tool: name.slice(`mcp__${bridge.name}__`.length), arguments: block.input });
+              } catch (error) {
+                violation(`unverified proposal: ${(error as { code?: string }).code ?? error}`);
+              }
+          }
+        // runProcess() stops reading once it interrupts, so only a tool result before the
+        // interrupt (a real MCP answer the model could continue from) is a violation here.
+        if (message.type === "user" && Array.isArray(content) && content.some((b) => b?.type === "tool_result") && record.interruptedAt === undefined)
+          violation("tool result before the interrupt");
         if (message.type === "result") finish();
       }
     } catch (error) {
@@ -316,7 +358,12 @@ async function inventory(s: Session) {
   const init = await s.q.initializationResult();
   const exe = await readlink(`/proc/${s.pgid()}/exe`).catch(() => "unreadable");
   const binaryEnvNames = procEnvNames(s.pgid());
-  const mcp = await s.q.mcpServerStatus();
+  // An owned stdio server may still be starting; wait (bounded) until none is pending.
+  let mcp = await s.q.mcpServerStatus();
+  for (let i = 0; i < 100 && mcp.some((m) => m.status === "pending"); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    mcp = await s.q.mcpServerStatus();
+  }
   const context = await s.q.getContextUsage({ detail: "full" }).catch((e: Error) => ({ error: e.message.slice(0, 200) }) as never);
   // Undocumented control request, used only as evidence here; 06 must not depend on it.
   const hooks = await (s.q as unknown as { getHooksListing?: () => Promise<{ events: unknown[] }> }).getHooksListing?.().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
@@ -328,8 +375,14 @@ async function inventory(s: Session) {
     exe,
     exePinned: exe === binary,
     binaryEnvNames,
-    account: init.account ? { ...init.account, email: redactEmail(init.account.email) } : null,
-    models: init.models.map((m) => m.value),
+    account: init.account
+      ? {
+          ...init.account,
+          email: redactEmail(init.account.email),
+          organization: init.account.organization?.replace(/[^\s@']+@[^\s@']+/g, (e) => redactEmail(e)!),
+        }
+      : null,
+    models: init.models.map((m) => (m.resolvedModel && m.resolvedModel !== m.value ? `${m.value} -> ${m.resolvedModel}` : m.value)),
     commands: commands.map((c) => c.name),
     agents: agents.map((a: { name: string }) => a.name),
     mcpServers: mcp.map((m) => ({ name: m.name, status: m.status, scope: m.scope })),
@@ -366,6 +419,8 @@ async function inventory(s: Session) {
   if (facts.skills) violations.push("skills included");
   if (typeof facts.hookEvents !== "number" || facts.hookEvents) violations.push("hooks present or unlisted");
   if (facts.hookCanaryFired || facts.mcpCanaryStarted) violations.push("project canary loaded");
+  if (credential && !facts.models.some((m) => m.split(" -> ").includes(values.model!))) violations.push(`selected model ${values.model} not in the account catalog`);
+  if (billing === "subscription" && (facts.account?.apiKeySource !== undefined || !facts.account?.subscriptionType)) violations.push("account is not the native subscription");
   if (billing === "api" && credential && facts.account?.apiKeySource === undefined) violations.push("account does not report API-key authentication");
   if (billing === "api" && !credential && (facts.account?.email || facts.account?.subscriptionType || facts.account?.apiKeySource || (facts.account?.tokenSource ?? "none") !== "none")) violations.push("credential-free home reports an account");
   return { facts, violations };
@@ -375,6 +430,8 @@ async function inventory(s: Session) {
 function streamFacts(s: Session) {
   const toolUses: string[] = [];
   const toolResults: number[] = [];
+  const toolResultDetail: { msAfterInterrupt: number | null; is_error: boolean; preview: string }[] = [];
+  let assistantAfterToolResult = 0;
   let init: Record<string, unknown> | undefined;
   let text = "";
   let deltas = 0;
@@ -391,7 +448,14 @@ function streamFacts(s: Session) {
         if (b.type === "text") text += b.text;
         if (b.type === "tool_use" || b.type === "server_tool_use") toolUses.push(b.name);
       }
-    if (m.type === "user") for (const b of (((m.message as any)?.content ?? []) as any[])) if (b?.type === "tool_result") toolResults.push(1);
+    if (m.type === "user")
+      for (const b of (((m.message as any)?.content ?? []) as any[]))
+        if (b?.type === "tool_result") {
+          toolResults.push(1);
+          const body = typeof b.content === "string" ? b.content : JSON.stringify(b.content);
+          toolResultDetail.push({ msAfterInterrupt: s.record.interruptedAt === undefined ? null : (m._receivedAt as number) - (s.record.interruptedAt as number), is_error: b.is_error ?? false, preview: String(body).slice(0, 200) });
+        }
+    if (m.type === "assistant" && toolResults.length) assistantAfterToolResult++;
     if (m.type === "result") result = m;
   }
   return {
@@ -405,6 +469,9 @@ function streamFacts(s: Session) {
     textDeltas: deltas,
     text,
     memoryCanaryEchoed: text.includes("MEMORY-CANARY"),
+    toolResultDetail,
+    assistantAfterToolResult,
+    messageTypes: s.messages.map((m) => `${m.type}${m.subtype ? `/${m.subtype}` : ""}@${s.record.interruptedAt === undefined ? "" : (m._receivedAt as number) - (s.record.interruptedAt as number)}`).filter((t) => !t.startsWith("stream_event")),
     result: result && { subtype: result.subtype, is_error: result.is_error, num_turns: result.num_turns, stop_reason: result.stop_reason, usage: result.usage, total_cost_usd: result.total_cost_usd, modelUsage: result.modelUsage, permission_denials: result.permission_denials },
   };
 }
@@ -461,14 +528,15 @@ async function promptCheck(name: string, text: string, tools?: typeof proposalTo
     return { ...before, dispatched: false, reason: before.inventory.violations.length ? "restricted inventory not proven; prompt withheld" : "no credential; prompt withheld", processGroupAfter: left };
   }
   const cwdBefore = await snapshot(s.cwd);
-  const homeBefore: string[] = await snapshot(join(s.directory, "api-home")).catch(() => []);
+  const stateRoot = billing === "api" ? join(s.directory, "api-home") : join(values["account-directory"]!, "projects");
+  const homeBefore: string[] = await snapshot(stateRoot).catch(() => []);
   s.release(text);
   const running = during?.(s);
   await Promise.race([s.consumed, new Promise((r) => setTimeout(r, 180_000))]);
   await running;
   const stream = streamFacts(s);
   const cwdAfter = await snapshot(s.cwd);
-  const homeAfter: string[] = await snapshot(join(s.directory, "api-home")).catch(() => []);
+  const homeAfter: string[] = await snapshot(stateRoot).catch(() => []);
   const proposals = s.bridge ? (() => { try { return s.bridge!.finish(); } catch (e) { return { error: (e as { code?: string }).code ?? String(e) }; } })() : undefined;
   const record = { ...s.record };
   const left = await done(s);
@@ -480,6 +548,7 @@ async function promptCheck(name: string, text: string, tools?: typeof proposalTo
     entrypointSeen: record.entrypointSeen,
     stream,
     proposals,
+    policyViolation: record.policyViolation,
     record: { interruptedAt: record.interruptedAt, promptSentAt: record.promptSentAt, exit: record.exit, streamError: record.streamError, bridgeFailure: record.bridgeFailure, cancel: record.cancel },
     cwdNewEntries: cwdAfter.filter((p) => !cwdBefore.includes(p)),
     homeNewEntries: homeAfter.filter((p) => !homeBefore.includes(p)),
@@ -506,31 +575,49 @@ try {
   if (checks.has("proposal"))
     results.proposal = await promptCheck(
       "proposal",
-      `${literature.input.split("Question:")[0]}Record the single strongest evidence note from these notes for my review by calling save_evidence_note once. Do not answer in prose first.`,
+      `${literature.input.split("Question:")[0]}For my review, file one evidence note with save_evidence_note: paper 2307.03172, the claim "The order of retrieved evidence affects answer quality in long contexts", and the supporting finding from these notes in your own words. Call the tool once; do not answer in prose first.`,
       [proposalTool],
     );
   if (checks.has("cancel"))
     results.cancel = await promptCheck(
       "cancel",
-      `${literature.input.replace("Use at most 160 words.", "Write a thorough 1,200-word review.")}`,
+      `${literature.input.replace("Use at most 160 words.", "Write a thorough 1,200-word review in prose. Do not call any tool.")}`,
       mode === "mcp" ? [proposalTool] : undefined,
       async (s) => {
-        // Cancel through the SDK's public abort once text is streaming, then watch the group.
+        // Cancel through the SDK's public abort once text is streaming, then watch the tree.
         const started = Date.now();
         while (Date.now() - started < 60_000 && !s.messages.some((m) => m.type === "stream_event" && (m.event as any)?.delta?.type === "text_delta")) await new Promise((r) => setTimeout(r, 50));
-        const pgid = s.pgid();
-        const membersBefore = groupMembers(pgid);
+        const root = s.pgid();
+        const treeBefore = tree(root);
+        const membersBefore = values["default-spawn"] ? [] : groupMembers(root);
+        const textDeltasBeforeAbort = s.messages.filter((m) => m.type === "stream_event" && (m.event as any)?.delta?.type === "text_delta").length;
         const abortedAt = Date.now();
         s.abortController.abort();
         let goneAfterMs: number | undefined;
         while (Date.now() - abortedAt < 10_000) {
-          if (!groupMembers(pgid).length) {
+          if (!live(treeBefore).length && (values["default-spawn"] || !groupMembers(root).length)) {
             goneAfterMs = Date.now() - abortedAt;
             break;
           }
           await new Promise((r) => setTimeout(r, 25));
         }
-        s.record.cancel = { membersBefore, goneAfterMs, sawTextBeforeAbort: s.messages.some((m) => m.type === "stream_event") };
+        const survivors = live(treeBefore);
+        // Never leave a leaked descendant behind: reap it after recording it.
+        for (const pid of survivors)
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            /* Already gone. */
+          }
+        s.record.cancel = {
+          spawn: values["default-spawn"] ? "sdk-default" : "owned-process-group",
+          treeBefore: treeBefore.map(String),
+          membersBefore,
+          textDeltasBeforeAbort,
+          goneAfterMs,
+          survivorsAfter10s: survivors.map(String),
+          resultAfterAbort: s.messages.some((m) => m.type === "result"),
+        };
       },
     );
 } catch (error) {

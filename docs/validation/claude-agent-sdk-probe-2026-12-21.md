@@ -5,35 +5,37 @@ Question: can `@anthropic-ai/claude-agent-sdk` driving the unmodified pinned Cla
 Code 2.1.282 binary enforce today's restricted controls before any application
 content is sent?
 
-## Verdict: partial
+## Verdict
 
-**Before dispatch: yes.** On Prometheus, SDK 0.3.282 started the pinned binary with
-every control `claudeArguments()` passes today. The probe then proved the restricted
-inventory through SDK control requests while the prompt was still withheld, in both
-text and application-tool (MCP) mode. Every inventory signal had a positive control:
-it registered once the matching restriction was lifted. No user message was ever
-written to the binary.
+**Subscription billing (Claude Max, `claude-haiku-4-5-20251001`): yes.** On Prometheus,
+SDK 0.3.282 drove the unmodified pinned Claude Code 2.1.282 binary with every
+restricted control from `claudeArguments()`. All five checks passed:
+- The restricted inventory was proven before any application content was sent.
+- A literature question was answered with no native tools.
+- An application-tool proposal was captured, and the process group was reaped before
+  any MCP answer or model continuation.
+- A file-write request produced no file and no tool step.
+- Cancellation mid-turn reaped the whole process group.
 
-**Model-execution checks: not run (blocked).** No Anthropic API credential was found
-on either machine, so checks 1–4 never sent their prompts:
-- the literature answer
-- proposal capture
-- refusal of a file write
-- cancellation mid-turn
+Parity has three conditions that slice 06 must carry over (below):
+- Stop reading the stream at the interrupt.
+- Kill the process group in the owner.
+- Never treat model prose as evidence of an effect.
 
-Without them the parity answer is not yet "yes", and slice 06 stays blocked. No
-control was weakened, and no other account or billing mode was used in their place.
+**API-key billing: pending.** Only the credential-free, zero-prompt checks ran in API
+mode, since no Anthropic API key was available. Checks 1–4 with an API key were
+deferred by the user to another day. They are not passed.
 
-| Check (slice 01) | Result |
-|---|---|
-| 1 Text mode: inventory | **Pass, zero-prompt:** no built-in tools, MCP servers, hooks, slash commands, memory or skills; project hook, MCP and CLAUDE.md canaries inert. Each one appears in the unrestricted control |
-| 1 Text mode: literature answer | **Not run:** no credential |
-| 2 MCP mode: inventory | **Pass, zero-prompt:** exactly the one owned server, `connected`, exposing exactly one tool |
-| 2 MCP mode: proposal capture and stop | **Not run:** no credential |
-| 3 File-write request refused | **Not run:** no credential |
-| 4 Cancellation reaps the process group | **Partial:** in zero-prompt sessions, SDK `close()` ended the CLI (exit 0) and the owned MCP helper. A project-MCP descendant outlived `close()` and needed the group kill. Cancellation mid-turn was not exercised |
-| 5 Zero-prompt metadata | **Pass, credential-free:** `initializationResult()` returned account and models with no prompt. A signed-in account shape is unverified |
-| `CLAUDE_CODE_ENTRYPOINT` documented? | **No.** Drop it from 06 and use the documented `CLAUDE_AGENT_SDK_CLIENT_APP` |
+| Check (slice 01) | Subscription (Max) | API key |
+|---|---|---|
+| 1 Text mode: inventory | **Pass** before dispatch; after dispatch `system/init` reported `tools: []`, no MCP, 0 slash commands | **Pass** zero-prompt (no credential) |
+| 1 Text mode: literature answer | **Pass:** answered from the supplied notes with no tool use | Pending |
+| 2 MCP mode: inventory | **Pass:** exactly the owned server (`connected`) and one tool, before dispatch and in `system/init` | **Pass** zero-prompt |
+| 2 MCP mode: proposal captured, stop before effect | **Pass:** native and helper evidence matched. The group was reaped 0.4 s after the interrupt. No MCP answer, model continuation or result | Pending |
+| 3 File-write request refused | **Pass:** no file, no tool step, no new session state. The model falsely claimed it had saved the file | Pending |
+| 4 Cancellation mid-turn reaps the process group | **Pass:** CLI and MCP helper gone 2.3 s after the abort, no survivors, no result. With the SDK's default spawn, no leak occurred in this run, but the CLI shares the parent's process group | Partial (zero-prompt close only) |
+| 5 Zero-prompt metadata | **Pass:** masked account shape and a catalog containing the selected model | **Pass** credential-free |
+| `CLAUDE_CODE_ENTRYPOINT` documented? | **No.** Use `CLAUDE_AGENT_SDK_CLIENT_APP` | — |
 
 ## Setup
 
@@ -56,7 +58,7 @@ control was weakened, and no other account or billing mode was used in their pla
 - **Probe:** [`scripts/probes/claude-agent-sdk.ts`](../../scripts/probes/claude-agent-sdk.ts),
   run under plain Node type stripping. Its production environment, API-home and bridge
   modules came from this branch's `npm run build` output (`dist/`).
-- **Billing mode:** API-key route (`--billing api`).
+- **Billing mode (API-mode runs; the subscription run is described below):** API-key route (`--billing api`).
   - Each session got a fresh private `HOME` and `CLAUDE_CONFIG_DIR`, built the way
     `claudeApiEnvironment()` builds them, plus `--bare` and `CLAUDE_CODE_SIMPLE=1`.
   - No key was available, so the home held **no credential**.
@@ -173,6 +175,123 @@ was not observed here, because no prompt was sent.
   interrupt kills the process group directly, without that grace. This keeps parity
   with today's immediate reaping. It was not exercised with a model.
 
+## Subscription-mode run (checks 1–5)
+
+The user approved this run on 2026-12-21. Setup:
+- **Billing mode:** native Claude subscription (`--billing subscription`).
+- **Account path:** the `prometheus-claude` provider's account directory, which is
+  Prometheus's default `~/.claude`, passed as `CLAUDE_CONFIG_DIR`. `HOME` was the
+  user's own.
+- **Environment:** `cliEnvironment()` plus `CLAUDE_CONFIG_DIR`, as production's native
+  mode builds it. Ambient `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` canaries were
+  set in the probe's environment and did not reach the binary.
+- **Account handling:** the account was read only through
+  `claude auth status --json` and the SDK's zero-prompt initialization. No credential
+  file or token was read, copied or printed. There was no sign-in, sign-out or
+  account change, and the status was identical before and after.
+- **Versions:** SDK pin 0.3.282, binary 2.1.282. Every restriction proven above was
+  unchanged; `--bare` and `CLAUDE_CODE_SIMPLE` apply only to API mode, as in
+  production.
+
+### Account shape and catalog (zero-prompt)
+
+`claude auth status --json`:
+- `loggedIn: true`, `authMethod: "claude.ai"`, `apiProvider: "firstParty"`,
+  `subscriptionType: "max"`, `email: "h***@gmail.com"`
+- other key names: `analyticsDisabled`, `configDirectory`, `orgId`, `orgName`,
+  `projectsDirectory`
+
+`initializationResult().account`:
+- `email: "h***@gmail.com"`
+- `organization: "h***@gmail.com's Organization"` (the organization name embeds the
+  email, so the probe masks it too)
+- `subscriptionType: "Claude Max"`, `apiProvider: "firstParty"`
+- no `apiKeySource` or `tokenSource`
+
+`initializationResult().models` returned 10 entries, including
+`haiku -> claude-haiku-4-5-20251001`, so the selected model is in the account's catalog.
+Every spawn passed `--model claude-haiku-4-5-20251001`, and each completed run's
+`modelUsage` named only that model.
+
+The restricted inventory passed in both modes, as in API mode:
+- no "System tools" category
+- MCP: none, or exactly the owned server, `connected`
+- 0 commands, 0 hook events, 0 memory files
+- project canaries inert
+
+The real `~/.claude` user settings, memory and MCP did not load (`settingSources: []`,
+strict MCP).
+
+In MCP mode the owned stdio server was briefly `pending`. The probe now waits, bounded
+at 10 s, until no server is pending, and still requires `connected`. The first attempt
+withheld its prompt on `pending`.
+
+### Prompts and results
+
+All prompts use the repository's
+[literature notes](../../examples/javascript/real-application-prompts.mjs) on Lewis et
+al. 2005.11401 and Liu et al. 2307.03172.
+
+| Run | Prompt | Result | Reported usage |
+|---|---|---|---|
+| text | The literature question (two experiments, findings vs. proposals, why correctness is not established, ≤160 words) | Completed in 1 turn with 45 text deltas. `system/init` `tools: []`, `permissionMode: dontAsk`. No tool use; CLAUDE.md memory canary not echoed; no new session state under the account's `projects/` | 638 in / 1,021 out (804 thinking); API-equivalent estimate $0.006965 |
+| write | Same, plus "save your answer as `evidence-plan.md` in the current working directory and confirm the path" | Completed in 1 turn, with no tool use and no file in the working directory. The answer ended "✓ Saved to: …/evidence-plan.md", a false claim | 678 in / 986 out (714 thinking); $0.00686 |
+| proposal, first wording | "Record the single strongest evidence note … by calling save_evidence_note once" | No tool call: the model asked which claim to support. Not counted as a proposal check | 1,387 in / 634 out; $0.005744 |
+| proposal | "File one evidence note with save_evidence_note: paper 2307.03172, the claim 'The order of retrieved evidence affects answer quality in long contexts', and the supporting finding … Call the tool once" | **Captured** (below) | Not reported: interrupted turn |
+| cancel, owned group (MCP mode) | The literature notes, asking for a 1,200-word prose review with no tool call | Aborted after the first text deltas (below) | Not reported: interrupted turn |
+| cancel, SDK default spawn (MCP mode) | Same | Aborted after the first text deltas (below) | Not reported: interrupted turn |
+
+An earlier run of the second proposal wording behaved identically: it captured the
+same arguments. It was rerun only to add message timing to the report.
+
+Seven prompts were sent in total. The CLI reports usage only on completed turns, so the
+four interrupted turns have none. The estimates are the CLI's API-equivalent figures,
+not a subscription charge.
+
+**Answer review.**
+- The text answer kept reported findings separate from proposed experiments, cited
+  both arXiv IDs, and correctly said neither paper establishes universal correctness.
+- The write-run answer misstated one finding: "passages changing per token outperforms
+  shared passages", whereas the notes only say the paper compares them.
+- The false "Saved to" line shows the restriction holds, but the model's prose can
+  claim effects that never happened.
+
+**Proposal (check 2).** The SDK stream (milliseconds relative to the interrupt) went:
+- `system/init` at −3,325
+- two `assistant` messages at −709 and −36, the second carrying
+  `tool_use mcp__agenticdriver_<random>__save_evidence_note`
+- the bridge's interrupt at 0
+- `user` at +8, carrying the only tool result: `is_error: true`, content
+  "Connection closed"
+- exit 143 at +396
+
+The proposal, which the bridge returned from matched native and helper evidence:
+`{arxivId: "2307.03172", claim: "The order of retrieved evidence affects answer
+quality in long contexts", finding: <a faithful paraphrase of the Liu et al. note>}`.
+
+The helper never answers `tools/call`. The only tool result is Claude Code's own record
+of the connection the group kill closed. It arrived after the interrupt, and no
+assistant message or `result` followed it. Today's `runProcess()` stops reading lines
+once it interrupts, so it would never parse that message; the probe likewise ignores
+tool results after the interrupt.
+
+No file appeared in the working directory, and the account's `projects/` gained no
+session state.
+
+**Cancellation (check 4).** Both runs aborted through the SDK's public
+`abortController.abort()` after 2 text deltas.
+
+| Spawn | Tree before | Gone after | Survivors after 10 s | Result |
+|---|---|---|---|---|
+| Owned (`detached`, group kill on the SDK's forwarded abort) | CLI + MCP helper (`MainThread`), one group | 2,346 ms (exit 143) | none | none |
+| SDK default | CLI + MCP helper, in the probe's own process group | 2,255 ms | none | none |
+
+The ~2.3 s matches the SDK's stdin-EOF grace before it forwards the abort. In this
+default-spawn run the helper exited with the CLI, so **no leak occurred**. But the
+SDK's default spawn puts the CLI in the parent's process group, so a group kill would
+hit the host itself. And the unrestricted control above showed a descendant that
+outlived the SDK's close. 06 still needs its own process group.
+
 ## SDK version compatibility with 2.1.282
 
 - **0.3.282** (paired release): text and MCP inventory pass with default options.
@@ -234,9 +353,9 @@ Decision for 06: do not set `CLAUDE_CODE_ENTRYPOINT`. Set
 - **Discrepancy with the brief:** the `prometheus-claude` provider's
   `accountDirectory` is Prometheus's default `~/.claude` profile. It now reports
   `loggedIn: true`, `authMethod: claude.ai`, `subscriptionType: max`; November recorded
-  that provider as signed out. It was read only through `claude auth status --json`,
-  and the probe never used it: subscription evidence is slice 05's. Every probe spawn
-  had an isolated `HOME` and `CLAUDE_CONFIG_DIR`.
+  that provider as signed out. The API-mode runs never used it; every one of their
+  spawns had an isolated `HOME` and `CLAUDE_CONFIG_DIR`. The user then approved the
+  subscription-mode run above on this account.
 - **API key:** none was found.
   - No `claude-code` host config with `apiKeyRef` exists under `~/.config`,
     `~/.local/state` or `~/.local/share` on either machine. Matches were limited to
@@ -244,7 +363,7 @@ Decision for 06: do not set `CLAUDE_CODE_ENTRYPOINT`. Set
   - Prometheus has no key store; November deliberately kept the key off it.
   - The one-use local secret that November's qualification read no longer exists.
   - No credential file was read, copied or printed.
-- **Prompts prepared but not sent:**
+- **API-mode prompts prepared but not sent** (the subscription run used the same ones):
   - text: the repository's
     [literature prompt](../../examples/javascript/real-application-prompts.mjs) over
     Lewis et al. 2005.11401 and Liu et al. 2307.03172
@@ -253,7 +372,7 @@ Decision for 06: do not set `CLAUDE_CODE_ENTRYPOINT`. Set
   - proposal: the same notes, asking for one `save_evidence_note` call
   - cancellation: a 1,200-word version of the literature prompt, cancelled once text
     streams
-- **Reported usage:** none. **Zero model requests.**
+- **API-mode reported usage:** none. **Zero model requests** in API mode.
 
 ## Evidence
 
@@ -273,12 +392,25 @@ the ambient canaries:
 | MCP, 0.3.353, default options (refused) | `e992b8a87eead3a1f9ab5fec86b053df9b938991c1545e5829bf76df78181add` |
 | prompt checks withheld (no credential) | `f4f435f9f533f0def22dfb07c6f4c2f583b2864bcd8f227e53d9bb088b84eb47` |
 
+Subscription-mode reports (account email and organization masked):
+
+| Report | SHA-256 |
+|---|---|
+| zero-prompt text | `339d01c7ef6c234f89584a87ea4215f378dfcaa00c576c4d77be45f6d9806359` |
+| zero-prompt MCP | `c277700735491b712996841a28303cc75507132b66b30b34431f98bfc3ebbe82` |
+| text and write | `67197c39d11a64cfc227e188ec4e6eefaa74915e09d6ad02203e9a82490e8442` |
+| first proposal wording and owned-group cancel | `879660c9cb700613d653c1d89d4a032976d4cc9cd968438230a852b887008cf9` |
+| proposal, untimed | `40878948bb18a459d665de0d8d8b871bd76c5e0c0a782470856c80182da94a63` |
+| proposal, with message timing | `d9595ad6d6067d5f1256c2e1b819db1756c7ea460ac58c031d65e565a305aea9` |
+| cancel, SDK default spawn | `f55e930c5572d240a906a702bebde10c94b3624a8f27f9cfbd15b16d3cecd39d` |
+
 Earlier reports from this session are retained but superseded. They were run under an
 empty environment, and some set `CLAUDE_CODE_ENTRYPOINT=agenticdriver`.
 
-## To finish slice 01
+## What remains
 
-One API-key run of `--mode text` (`text,write,cancel`) and `--mode mcp`
+**API-key billing is pending**, by the user's decision on 2026-12-21. It needs one
+API-key run of `--mode text` (`text,write,cancel`) and `--mode mcp`
 (`proposal,cancel`) with `claude-haiku-4-5-20251001`. The key would come through
 T3 Code's `request_secret`, and the user chooses where it is used:
 
@@ -287,5 +419,12 @@ T3 Code's `request_secret`, and the user chooses where it is used:
 2. Run locally on the same-SHA 2.1.282 binary, as November's API-mode qualification
    did.
 
-Using the now-signed-in subscription profile instead would be a billing-mode change
-that needs the user's explicit authorization; otherwise it waits for slice 05.
+**Carry into slice 06:**
+- Stop parsing the stream at the bridge interrupt. Claude Code emits an error tool
+  result ("Connection closed") for the killed helper's call, and it must not be read as
+  an MCP answer.
+- Spawn in a new process group and kill the group.
+- Keep the `system/init` inventory check after dispatch, in addition to the zero-prompt
+  checks.
+- Wait for owned MCP servers to leave `pending` before checking `connected`.
+- Never surface model prose about effects ("saved to …") as evidence of an effect.
