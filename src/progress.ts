@@ -1,9 +1,11 @@
 import { abortable, DriverError } from "./errors.js";
 import type { DiagnosticScope } from "./diagnostics.js";
+import type { PermissionDecision } from "./approval-types.js";
 import type {
   EventPayload,
   ExecutionContext,
   ProviderContext,
+  ToolCall,
 } from "./types.js";
 
 /** Forward callbacks while awaiting a provider/tool, without buffering a whole turn. */
@@ -14,6 +16,11 @@ export async function* withProgress<T, E>(
   abort: (error: DriverError) => void,
   event: (payload: EventPayload) => E,
   diagnostic?: DiagnosticScope,
+  /** Workspace runs only: approvals raised while the operation is still running. */
+  permission?: (
+    call: ToolCall,
+    emit: (payload: EventPayload) => void,
+  ) => Promise<PermissionDecision>,
 ): AsyncGenerator<E, { value: T; streamed: boolean }> {
   const queue: EventPayload[] = [];
   let bytes = 0,
@@ -64,7 +71,19 @@ export async function* withProgress<T, E>(
   void abortable(
     Promise.resolve().then(() => {
       context.signal.throwIfAborted();
-      return operation({ ...context, reportProgress, emitText });
+      return operation({
+        ...context,
+        reportProgress,
+        emitText,
+        ...(permission
+          ? {
+              requestPermission: (call: ToolCall) =>
+                permission(structuredClone(call), (payload) =>
+                  enqueue(payload),
+                ),
+            }
+          : {}),
+      });
     }),
     context.signal,
   ).then(

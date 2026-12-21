@@ -200,11 +200,12 @@ export class JobService {
       request.session ||
       request.applicationTools ||
       request.approvals ||
+      request.workspace ||
       request.idempotencyKey
     )
       throw new DriverError(
         "JOB_REQUEST_UNSUPPORTED",
-        "Detached jobs use their own deduplication key, stateless history and registered host tools. Process-local sessions, application executors and interactive approvals require foreground runs.",
+        "Detached jobs use their own deduplication key, stateless history and registered host tools. Process-local sessions, application executors, interactive approvals and workspace runs require foreground runs.",
       );
     return this.driver.validate(request);
   }

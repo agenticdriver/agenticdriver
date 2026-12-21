@@ -13,6 +13,8 @@ export const AccessPolicySchema = z
     providers: names,
     tools: names.default([]),
     approveTools: names.default([]),
+    /** Host workspace ids this caller may name; never paths. */
+    workspaces: names.default([]),
     applicationTools: ApplicationToolGrantSchema.array().max(32).default([]),
     jobs: JobOperationSchema.array().max(3).default([]),
     sessions: SessionOperationSchema.array().max(4).default([]),

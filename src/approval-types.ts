@@ -61,3 +61,17 @@ export function matchesApprovalDecision(
       }[decision.decision]
   );
 }
+
+/** Reserved approval names for a native agent's own permission requests in workspace mode. */
+export const NATIVE_PERMISSION_TOOLS = [
+  "native_command",
+  "native_file_change",
+  "native_permission",
+] as const;
+export type NativePermissionTool = (typeof NATIVE_PERMISSION_TOOLS)[number];
+/** Host and application tools may not claim any name in the SDK's `native_` namespace. */
+export function isReservedToolName(name: string): boolean {
+  return name.startsWith("native_");
+}
+/** What a native agent is told; cancellation ends the run instead. */
+export type PermissionDecision = "approve" | "deny";

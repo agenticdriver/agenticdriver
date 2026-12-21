@@ -52,6 +52,7 @@ import {
 } from "./job-types.js";
 import { SqliteJobStore } from "./sqlite-job-store.js";
 import { HostProviderConfigSchema } from "./provider-config.js";
+import { WorkspaceConfigSchema, WorkspaceIdSchema } from "./workspace.js";
 const instance = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
 export { SecretReferenceSchema, secretResolver } from "./secrets.js";
 export type { SecretReference, SecretResolver } from "./secrets.js";
@@ -118,6 +119,8 @@ export const HostConfigSchema = z
               .array(z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/))
               .max(32)
               .optional(),
+            /** Workspace ids from the host's `workspaces` list. */
+            workspaces: z.array(WorkspaceIdSchema).max(32).optional(),
             tools: z
               .array(z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/))
               .max(32)
@@ -140,6 +143,8 @@ export const HostConfigSchema = z
       path: z.string().min(1),
       worker: JobWorkerOptionsSchema.optional(),
     }).optional(),
+    /** Host folders for workspace runs. A relative path is resolved from the config directory. */
+    workspaces: z.array(WorkspaceConfigSchema).max(32).optional(),
     approvals: z
       .object({
         interactive: z.literal(true),
@@ -294,6 +299,19 @@ export function validateHostConfig(input: unknown): HostConfig {
     throw new DriverError(
       "INVALID_CONFIG",
       "A token references a provider instance that is not configured.",
+    );
+  if (
+    new Set(config.workspaces?.map((w) => w.id)).size !==
+      (config.workspaces?.length ?? 0) ||
+    config.tokens.some((t) =>
+      t.workspaces?.some(
+        (id) => !config.workspaces?.some((workspace) => workspace.id === id),
+      ),
+    )
+  )
+    throw new DriverError(
+      "INVALID_CONFIG",
+      "Workspace ids must be unique, and a token may grant only a configured workspace.",
     );
   if (!isLoopback(config.listen.host) && !config.tls)
     throw new DriverError(
@@ -500,6 +518,10 @@ export function configuredDriver(
     ingestion: options.ingestion,
     tools: options.tools,
     approve: options.approve,
+    workspaces: config.workspaces?.map((workspace) => ({
+      id: workspace.id,
+      path: resolve(directory, workspace.path),
+    })),
     applicationTools: config.applicationTools,
     sessions: config.sessions,
     approvals: config.approvals
@@ -566,6 +588,7 @@ export async function configuredServer(
       providers: entry.providers,
       tools: entry.tools,
       approveTools: entry.approveTools,
+      workspaces: entry.workspaces,
       applicationTools: entry.applicationTools,
       sessions: entry.sessions,
       jobs: entry.jobs,

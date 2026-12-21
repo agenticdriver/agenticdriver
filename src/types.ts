@@ -15,7 +15,9 @@ import {
   ApprovalPolicySchema,
   type ApprovalRequest,
   type ApprovalResolution,
+  type PermissionDecision,
 } from "./approval-types.js";
+import { WorkspaceIdSchema } from "./workspace.js";
 export type * from "./approval-types.js";
 import {
   RetrievalRequestSchema,
@@ -61,6 +63,8 @@ export const RunRequestSchema = z
     history: z.array(PortableMessageSchema).max(100).optional(),
     session: SessionHandleSchema.optional(),
     approvals: ApprovalPolicySchema.optional(),
+    /** A host-configured workspace id, never a path. Excludes tools and application tools. */
+    workspace: WorkspaceIdSchema.optional(),
     applicationTools: z
       .array(ApplicationToolDefinitionSchema)
       .min(1)
@@ -123,6 +127,11 @@ export interface ExecutionContext {
 export interface ProviderContext extends ExecutionContext {
   /** Emit new visible text only; the final turn must still contain the full text. */
   emitText(text: string): void;
+  /**
+   * Present only on workspace runs. Relays one native permission request under a
+   * reserved `native_*` name while the turn keeps running.
+   */
+  requestPermission?(call: ToolCall): Promise<PermissionDecision>;
 }
 export interface Tool extends ToolDefinition {
   /** Required approval fails closed without a host callback or an explicitly enabled interactive decision. */
@@ -149,6 +158,8 @@ export interface ProviderRequest {
   tools: ToolDefinition[];
   maxOutputTokens: number;
   retry?: RetryPolicy;
+  /** Canonical host folder for a workspace run; set only when the provider advertises `workspace`. */
+  workspace?: { root: string };
 }
 export interface ProviderTurn {
   text: string;

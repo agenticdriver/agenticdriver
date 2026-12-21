@@ -1,15 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { DriverError } from "./errors.js";
+import { abortable, DriverError } from "./errors.js";
 import {
   ApprovalCallSchema,
   ApprovalDecisionSchema,
+  NATIVE_PERMISSION_TOOLS,
   type ApprovalDecision,
   type ApprovalPolicy,
   type ApprovalRequest,
   type ApprovalResolution,
+  type PermissionDecision,
 } from "./approval-types.js";
-import type { ExecutionContext, ToolCall } from "./types.js";
+import type { EventPayload, ExecutionContext, ToolCall } from "./types.js";
 
 export type ApprovalAuditRecord =
   | {
@@ -302,4 +304,88 @@ export class ApprovalManager {
       ] as ApprovalResolution["outcome"],
     );
   }
+}
+
+export interface NativePermissionRelayOptions {
+  approvals: ApprovalManager;
+  /** Host callback; a refusal is a decline and is never overridden by the application. */
+  approve?: (
+    call: ToolCall,
+    context: ExecutionContext,
+  ) => Promise<boolean> | boolean;
+  /** The run's interactive policy, when the application decides. */
+  policy?: ApprovalPolicy;
+  provider: string;
+  context: ExecutionContext;
+  /** Ends the run; a cancelled native approval is not a decline. */
+  cancel(error: DriverError): void;
+  /** Suspend or resume inactivity accounting while a person decides. */
+  idle?(paused: boolean): void;
+}
+
+/**
+ * Relays a native agent's permission request through the one approval owner while
+ * its process keeps running. Events go out live through `emit`.
+ */
+export function nativePermissionRelay(options: NativePermissionRelayOptions) {
+  const { approvals, policy, context } = options;
+  let paused = 0;
+  return async (
+    call: ToolCall,
+    emit: (payload: EventPayload) => void,
+  ): Promise<PermissionDecision> => {
+    context.signal.throwIfAborted();
+    if (
+      !(NATIVE_PERMISSION_TOOLS as readonly string[]).includes(call.name) ||
+      !call.id
+    )
+      throw new DriverError(
+        "INVALID_TOOL_CALL",
+        "A native permission request must use a reserved approval name.",
+      );
+    if (options.approve) {
+      const approved = await abortable(
+        Promise.resolve(options.approve(structuredClone(call), context)),
+        context.signal,
+      );
+      if (!approved) return "deny";
+    } else if (!policy)
+      throw new DriverError(
+        "APPROVAL_REQUIRED",
+        "A workspace run needs an interactive approval policy or a host approval callback.",
+      );
+    if (!policy) return "approve";
+    let pending: ReturnType<ApprovalManager["request"]>;
+    try {
+      pending = approvals.request(call, options.provider, policy, context);
+    } catch (error) {
+      // A request that cannot be shown exactly for review is declined, never relayed.
+      if (error instanceof DriverError && error.code === "INVALID_TOOL_CALL")
+        return "deny";
+      throw error;
+    }
+    const pause = policy.idlePolicy === "pause";
+    if (pause && paused++ === 0) options.idle?.(true);
+    try {
+      emit({ type: "approval.requested", approval: pending.approval });
+      const resolution = await pending.result;
+      if (resolution instanceof DriverError) throw resolution;
+      emit({
+        type: "approval.resolved",
+        resolution: structuredClone(resolution),
+      });
+      if (resolution.outcome === "cancelled") {
+        const error = new DriverError(
+          "CANCELLED",
+          "The run was cancelled while awaiting approval.",
+        );
+        options.cancel(error);
+        throw error;
+      }
+      return resolution.outcome === "approved" ? "approve" : "deny";
+    } finally {
+      pending.cancel();
+      if (pause && --paused === 0) options.idle?.(false);
+    }
+  };
 }

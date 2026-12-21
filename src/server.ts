@@ -25,7 +25,10 @@ import {
   type SessionCreate,
   type SessionIdentity,
 } from "./session-types.js";
-import type { ApprovalDecision } from "./approval-types.js";
+import {
+  NATIVE_PERMISSION_TOOLS,
+  type ApprovalDecision,
+} from "./approval-types.js";
 import {
   type ApplicationToolGrant,
   type ToolExecutionIdentity,
@@ -75,6 +78,8 @@ export interface AccessToken {
   tools?: string[];
   /** Separate permission to decide approvals; invoking tools does not grant it. */
   approveTools?: string[];
+  /** Host workspace ids this token may name in a workspace run. */
+  workspaces?: string[];
   applicationTools?: ApplicationToolGrant[];
   /** Explicit corpus allowlists for each operation. Omitted permissions deny retrieval access. */
   retrieval?: Partial<Record<RetrievalOperation, string[]>>;
@@ -655,9 +660,13 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
                 : !principal.tools.includes(name),
             ) ||
             (request.retrieval &&
-              !principal.retrieval.search.includes(
-                request.retrieval.corpus,
-              )))) ||
+              !principal.retrieval.search.includes(request.retrieval.corpus)) ||
+            // A workspace caller must be able to decide every native request it can raise.
+            (request.workspace &&
+              (!principal.workspaces.includes(request.workspace) ||
+                NATIVE_PERMISSION_TOOLS.some(
+                  (name) => !principal.approveTools.includes(name),
+                ))))) ||
         (retrievalOperation &&
           !principal.retrieval[
             retrievalOperation === "ingest" ? "index" : retrievalOperation
@@ -665,7 +674,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
       )
         throw new DriverError(
           "FORBIDDEN",
-          "This token cannot access the requested provider, tools or retrieval operation.",
+          "This token cannot access the requested provider, tools, workspace or retrieval operation.",
         );
       const controller = new AbortController();
       active.add(controller);

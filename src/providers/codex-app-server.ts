@@ -16,6 +16,11 @@ import { codexCliFailure } from "./codex-cli-errors.js";
 import { nativeMcpBridge } from "./native-mcp-bridge.js";
 import { cliVersion, codexAccount } from "./connection-metadata.js";
 import { codexHistory } from "./codex-history.js";
+import {
+  codexPermission,
+  fileChangePaths,
+  isCodexApprovalMethod,
+} from "./codex-workspace.js";
 
 // Pin the protocol whose environment and tool restrictions the native protocol qualification.
 const supportedVersion = "codex-cli 0.157.0";
@@ -45,6 +50,22 @@ const restrictions = [
   'web_search="disabled"',
   "project_doc_max_bytes=0",
   'developer_instructions=""',
+];
+// Workspace mode: the native shell and file tools inside one granted folder, every
+// approval routed to the user reviewer. Everything else stays restricted.
+const workspaceControls = [
+  ...restrictions
+    .filter(
+      (value) =>
+        value !== 'approval_policy="never"' &&
+        value !== "features.shell_tool=false",
+    )
+    .concat([
+      'approval_policy="on-request"',
+      'approvals_reviewer="user"',
+      "features.request_permissions_tool=false",
+      "features.exec_permission_approvals=false",
+    ]),
 ];
 
 const object = z.record(z.string(), z.unknown());
@@ -189,7 +210,9 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
     throw new Error("The CLI account directory must be absolute.");
   const binary = options.binary ?? "codex";
   const toolsEnabled = options.applicationTools === "mcp";
-  if (toolsEnabled && (process.platform !== "linux" || process.arch !== "x64"))
+  const qualifiedPlatform =
+    process.platform === "linux" && process.arch === "x64";
+  if (toolsEnabled && !qualifiedPlatform)
     throw new DriverError(
       "UNSUPPORTED_TOOLS",
       "Native MCP application tools currently require qualified Linux x64 Codex.",
@@ -230,6 +253,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
         textStreaming: false,
         historyContinuation: true,
         nativeContinuation: false,
+        workspace: qualifiedPlatform,
       },
       models: options.models,
       usageStatId: "codex",
@@ -301,6 +325,21 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
           "UNSUPPORTED_TOOLS",
           "The Codex text adapter does not expose application tools.",
         );
+      const root = request.workspace?.root;
+      const requestPermission = context.requestPermission;
+      if (
+        root &&
+        (!qualifiedPlatform || request.tools.length || !requestPermission)
+      )
+        throw new DriverError(
+          "WORKSPACE_UNAVAILABLE",
+          "A Codex workspace run needs qualified Linux x64 Codex, no tools and an approval relay.",
+        );
+      // Paths Codex reported for each file-change item, checked when it asks to apply them.
+      const fileChanges = new Map<
+        string,
+        NonNullable<ReturnType<typeof fileChangePaths>>
+      >();
       context.signal.throwIfAborted();
       await (checked ??= check(AbortSignal.timeout(10_000)).catch((error) => {
         checked = undefined;
@@ -337,7 +376,20 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
           ...(options.reasoningEffort
             ? { effort: options.reasoningEffort }
             : {}),
-          environments: [],
+          // An omitted environment selects the default one, which carries the native tools.
+          ...(root
+            ? {
+                approvalPolicy: "on-request",
+                approvalsReviewer: "user",
+                sandboxPolicy: {
+                  type: "workspaceWrite",
+                  writableRoots: [root],
+                  networkAccess: false,
+                  excludeTmpdirEnvVar: true,
+                  excludeSlashTmp: true,
+                },
+              }
+            : { environments: [] }),
           input: [
             {
               type: "text",
@@ -367,7 +419,9 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                 "app-server",
                 "--stdio",
                 "--strict-config",
-                ...restrictions.flatMap((value) => ["--config", value]),
+                ...(root ? workspaceControls : restrictions).flatMap(
+                  (value) => ["--config", value],
+                ),
               ],
               {
                 cwd,
@@ -405,7 +459,42 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                   } catch {
                     throw invalid();
                   }
-                  // This adapter never grants requests for tools, approvals, questions or credentials.
+                  // Workspace mode relays exactly Codex's three approval requests.
+                  if (
+                    root &&
+                    typeof message.method === "string" &&
+                    message.id !== undefined &&
+                    isCodexApprovalMethod(message.method)
+                  ) {
+                    const params = object.parse(message.params ?? {});
+                    if (
+                      phase !== 4 ||
+                      params.threadId !== threadId ||
+                      (turnId !== undefined && params.turnId !== turnId)
+                    )
+                      throw invalid();
+                    const id = message.id;
+                    void codexPermission(
+                      message.method,
+                      params,
+                      root,
+                      fileChanges,
+                    )
+                      .then(async (mapped) => {
+                        const decision = mapped.call
+                          ? await requestPermission!(mapped.call)
+                          : "deny";
+                        signal.throwIfAborted();
+                        send({ id, result: mapped.reply(decision) });
+                      })
+                      .catch((error: unknown) =>
+                        protocol.abort(
+                          error instanceof DriverError ? error : invalid(),
+                        ),
+                      );
+                    return;
+                  }
+                  // Otherwise this adapter never grants requests for tools, approvals, questions or credentials.
                   if (
                     typeof message.method === "string" &&
                     message.id !== undefined
@@ -474,11 +563,20 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                       rpc(3, "thread/start", {
                         model: request.model,
                         allowProviderModelFallback: false,
-                        cwd,
-                        approvalPolicy: "never",
-                        sandbox: "read-only",
+                        ...(root
+                          ? {
+                              cwd: root,
+                              approvalPolicy: "on-request",
+                              approvalsReviewer: "user",
+                              sandbox: "workspace-write",
+                            }
+                          : {
+                              cwd,
+                              approvalPolicy: "never",
+                              sandbox: "read-only",
+                              environments: [],
+                            }),
                         ephemeral: true,
-                        environments: [],
                         selectedCapabilityRoots: [],
                         dynamicTools: [],
                         config: overrides,
@@ -545,6 +643,19 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                       if (message.method === "item/started")
                         bridge.started(item);
                       else bridge.completed(item);
+                      context.reportProgress();
+                      return;
+                    }
+                    if (
+                      root &&
+                      ["commandExecution", "fileChange"].includes(type)
+                    ) {
+                      if (phase !== 4 || result) throw invalid();
+                      if (type === "fileChange") {
+                        const paths = fileChangePaths(item);
+                        if (!paths) throw invalid();
+                        fileChanges.set(z.string().parse(item.id), paths);
+                      }
                       context.reportProgress();
                       return;
                     }

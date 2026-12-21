@@ -20,10 +20,16 @@ import type {
 } from "./tool-types.js";
 import {
   ApprovalManager,
+  nativePermissionRelay,
   type ApprovalOptions,
   type ApprovalPrincipal,
 } from "./approvals.js";
-import type { ApprovalDecision, ApprovalResolution } from "./approval-types.js";
+import {
+  isReservedToolName,
+  type ApprovalDecision,
+  type ApprovalResolution,
+} from "./approval-types.js";
+import { Workspaces, type WorkspaceConfig } from "./workspace.js";
 import {
   ingestDocument,
   ingestionPolicy,
@@ -103,6 +109,8 @@ export interface DriverOptions {
   retrieval?: RetrievalService;
   ingestion?: IngestionOptions;
   approvals?: ApprovalOptions;
+  /** Host folders a workspace run may name by id. Paths are absolute and host-only. */
+  workspaces?: WorkspaceConfig[];
   applicationTools?: ApplicationToolOptions;
   approve?: (
     call: ToolCall,
@@ -137,6 +145,7 @@ export class AgenticDriver {
   private readonly sessions: SessionManager;
   private readonly discovery: ProviderDiscovery;
   private readonly approvals: ApprovalManager;
+  private readonly workspaces: Workspaces;
   private readonly applicationTools: ApplicationToolManager;
   private usagePolicy: UsagePolicy;
   private readonly contextOptions: ReturnType<typeof contextPolicy>;
@@ -162,6 +171,7 @@ export class AgenticDriver {
       options.resourceAdmission,
     );
     this.approvals = new ApprovalManager(options.approvals);
+    this.workspaces = new Workspaces(options.workspaces);
     this.applicationTools = new ApplicationToolManager(
       options.applicationTools,
     );
@@ -190,9 +200,10 @@ export class AgenticDriver {
     for (const tool of options.tools ?? []) {
       if (
         !/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(tool.name) ||
+        isReservedToolName(tool.name) ||
         this.tools.has(tool.name)
       )
-        throw new Error(`Invalid or duplicate tool: ${tool.name}`);
+        throw new Error(`Invalid, reserved or duplicate tool: ${tool.name}`);
       this.tools.set(tool.name, {
         tool,
         validate: this.ajv.compile(tool.inputSchema),
@@ -537,6 +548,29 @@ export class AgenticDriver {
       throw new DriverError("INVALID_REQUEST", "Tool names must be unique.");
     this.selectedTools(request);
     this.approvals.validate(request.approvals);
+    if (request.workspace) {
+      if (provider.info.capabilities.workspace !== true)
+        throw new DriverError(
+          "UNSUPPORTED_CAPABILITY",
+          "This provider adapter does not support workspace runs.",
+        );
+      if (request.tools?.length || request.applicationTools)
+        throw new DriverError(
+          "WORKSPACE_TOOLS_CONFLICT",
+          "A workspace run cannot also select tools or application tools.",
+        );
+      // Fail closed: every native permission request must reach a decision maker.
+      if (!request.approvals && !this.options.approve)
+        throw new DriverError(
+          "APPROVAL_REQUIRED",
+          "A workspace run needs an interactive approval policy or a host approval callback.",
+        );
+      if (!this.workspaces.has(request.workspace))
+        throw new DriverError(
+          "UNKNOWN_WORKSPACE",
+          "The workspace is not configured or not granted to this caller.",
+        );
+    }
     if (request.outputSchema) this.outputValidator(request.outputSchema);
     return request;
   }
@@ -552,6 +586,11 @@ export class AgenticDriver {
         "This host has not enabled application executors.",
       );
     for (const definition of request.applicationTools ?? []) {
+      if (isReservedToolName(definition.name))
+        throw new DriverError(
+          "RESERVED_TOOL_NAME",
+          "Application tool names starting with native_ are reserved for native permission requests.",
+        );
       if (this.tools.has(definition.name) || application.has(definition.name))
         throw new DriverError(
           "TOOL_DEFINITION_CONFLICT",
@@ -853,6 +892,10 @@ export class AgenticDriver {
     provider: ProviderAdapter,
     usagePolicy: UsagePolicy,
   ): AsyncGenerator<RunEvent> {
+    // Resolve before any state is claimed, so an unavailable folder rejects the request.
+    const workspaceRoot = request.workspace
+      ? await this.workspaces.root(request.workspace)
+      : undefined;
     const selectedTools = this.selectedTools(request, options);
     const resourceIdentity = usagePolicy.identity(
       request.provider,
@@ -916,6 +959,8 @@ export class AgenticDriver {
     let admission: AdmissionTicket | undefined;
     let status: UsageRecord["status"] = "cancelled";
     let toolOutcomePending = false;
+    // In-folder writes happen without asking, so a dispatched workspace turn is uncertain.
+    let workspaceDispatched = false;
     let resolved: Awaited<ReturnType<typeof resolveContext>> | undefined;
     let retrieval: RetrievalResult | undefined;
     const event = (payload: EventPayload): RunEvent => ({
@@ -1084,6 +1129,7 @@ export class AgenticDriver {
           (providerContext) => {
             session?.started();
             meter.start();
+            if (workspaceRoot) workspaceDispatched = true;
             return provider.complete(
               {
                 model: request.model,
@@ -1104,6 +1150,9 @@ export class AgenticDriver {
                       ),
                     }
                   : undefined,
+                ...(workspaceRoot
+                  ? { workspace: { root: workspaceRoot } }
+                  : {}),
               },
               providerContext,
             );
@@ -1113,6 +1162,21 @@ export class AgenticDriver {
           (error) => controller.abort(error),
           event,
           diagnostic?.stage("provider"),
+          workspaceRoot
+            ? nativePermissionRelay({
+                approvals: this.approvals,
+                approve: this.options.approve,
+                policy: request.approvals,
+                provider: request.provider,
+                context,
+                cancel: (error) => controller.abort(error),
+                idle: (paused) => {
+                  idlePaused = paused;
+                  if (paused) clearTimeout(timer);
+                  else reportProgress();
+                },
+              })
+            : undefined,
         );
         signal.throwIfAborted();
         const stepUsage = meter.add(turn.usage);
@@ -1400,7 +1464,14 @@ export class AgenticDriver {
             false,
             "uncertain",
           )
-        : cause;
+        : workspaceDispatched
+          ? new DriverError(
+              cause.code,
+              "The workspace run stopped after the native agent started. Changes in the folder are uncertain; inspect it before any replacement run.",
+              false,
+              "uncertain",
+            )
+          : cause;
       yield event({
         type: status === "cancelled" ? "run.cancelled" : "run.failed",
         error: failure.toJSON(),
