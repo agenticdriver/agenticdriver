@@ -101,6 +101,15 @@ usage log recorded it as `cancelled` with empty usage.
 
 The host's usage log recorded the same numbers for each completed run.
 
+**Final-code run** (`qualify-workspace-mode.mjs` again, on the `81d668c` pack
+below, all five checks true, folder `run-3/`): step 1
+(`dc6305b3-3628-42ea-85c8-99d5a4303971`, 25.6 s) wrote the shortlist with no
+approval (42,671 input, 938 output, 33,488 cached, 40 reasoning). Step 2
+(`b05c654e-9caf-4555-8350-05e67b69da1b`, 12.3 s) raised one `native_command`
+approval for the same copy, denied, with no change outside (24,779 input, 324
+output, 16,341 cached, 66 reasoning). This pack includes the move of grant
+matching into the workspace owner.
+
 ## Restricted mode after the change
 
 The same unit, restarted with the `81d668c` pack (SHA-256
@@ -156,19 +165,20 @@ workspace mode on an existing account, not application acceptance of Brandstorm.
 Private receipts on Prometheus, in
 `~/.local/state/agenticdriver/qualification/provider-harness-03-2026-12-21/`:
 
-| Receipt                   | Content                         | SHA-256                                                            |
-| ------------------------- | ------------------------------- | ------------------------------------------------------------------ |
-| `receipt-qualify.json`    | qualification run, checks       | `456bf4154cba63c5da4e83016e3ee2481ad3a6ab0e8c42aa3ee47a9cf205f4eb` |
-| `receipt-1.json`          | first run                       | `81b1f00b2473412344f3284ee36f439b7337155c5bc49d54d209f5535603fa6b` |
-| `receipt-restricted.json` | restricted and MCP regression   | `c22aee7e147255ca5bc6b1c6d9156d4879ecb3a973ba96a5809e3731dc1d06ef` |
-| `receipt-cancel.json`     | cancellation and process counts | `a102dedbdee826592d1867341595c6bf406adb3bc852f49f8009c787eb90b6e1` |
+| Receipt                      | Content                         | SHA-256                                                            |
+| ---------------------------- | ------------------------------- | ------------------------------------------------------------------ |
+| `receipt-qualify.json`       | qualification run, checks       | `456bf4154cba63c5da4e83016e3ee2481ad3a6ab0e8c42aa3ee47a9cf205f4eb` |
+| `receipt-1.json`             | first run                       | `81b1f00b2473412344f3284ee36f439b7337155c5bc49d54d209f5535603fa6b` |
+| `receipt-qualify-final.json` | final-code qualification run    | `4d5138f29e3478dd718ecc10f4404ded8a2b300a25f7434c6d474e82f23e0340` |
+| `receipt-restricted.json`    | restricted and MCP regression   | `c22aee7e147255ca5bc6b1c6d9156d4879ecb3a973ba96a5809e3731dc1d06ef` |
+| `receipt-cancel.json`        | cancellation and process counts | `a102dedbdee826592d1867341595c6bf406adb3bc852f49f8009c787eb90b6e1` |
 
 They hold the prompts, events, approvals, folder hashes, answers and usage. They
 contain no token or credential. The test host's token stays on Prometheus.
 
 Left on Prometheus: `~/.local/share/agenticdriver/provider-harness-03`, which
 holds the three installed packs, `config.json`, the test token in `credentials/`, the
-usage log, the two workspace folders (`workspaces/`, `run-2/`) and the scripts.
+usage log, the three workspace folders (`workspaces/`, `run-2/`, `run-3/`) and the scripts.
 Its `config.json` now also holds the `prometheus-codex-tools` instance and
 `applicationTools: { enabled: true, requireApproval: false }` from the regression
 run. The first regression attempt's receipt is kept as
