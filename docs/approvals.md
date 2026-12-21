@@ -18,8 +18,12 @@ const request: RunRequest = {
 Use `stream()` to receive `approval.requested` and `approval.resolved` events.
 `run()` rejects this option with `APPROVAL_STREAM_REQUIRED` before execution.
 Applications retain control of presentation, the human's decision and canonical
-state. Native CLI agents' internal tool policies are separate; this extension
-currently gates registered tools executed by the SDK's application tool loop.
+state. In restricted mode, native CLI agents' internal tool policies are
+separate; this extension gates registered tools executed by the SDK's application
+tool loop. In [workspace mode](native-tools.md#workspace-mode-codex-unreleased),
+the native agent's own permission requests arrive as approvals with the reserved
+names `native_command`, `native_file_change` and `native_permission`. A denied
+native request is declined and the run continues.
 
 The [runnable embedded example](../examples/approvals.ts) uses an explicitly
 configured real model to propose a brand direction. Human approval controls

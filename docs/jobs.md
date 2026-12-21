@@ -170,7 +170,8 @@ accessing canonical data.
 
 The first job contract supports stateless history, host-registered tools and
 host approval callbacks. It rejects process-local conversation sessions,
-interactive approval tickets and application executor tickets. Use foreground
+interactive approval tickets, application executor tickets and
+[workspace runs](native-tools.md#workspace-mode-codex-unreleased). Use foreground
 runs for those interactions and keep durable application checkpoints outside
 the driver. Do not turn historical invocation events into fresh tool calls.
 

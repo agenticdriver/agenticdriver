@@ -395,6 +395,11 @@ Hosts may forbid inactivity pausing with `allowIdlePause: false`; there is no
 default approval expiry. See [interactive approvals](approvals.md) for the
 request, decision and cancellation contract.
 
+Workspace folders are opt-in too. List them as `workspaces: [{ "id", "path" }]`
+(a relative path is resolved from the configuration directory) and grant ids
+through a token's `workspaces` array. See
+[workspace mode](native-tools.md#workspace-mode-codex-unreleased).
+
 Application-owned functions can execute in any language client without installing
 code on the host. Enable `applicationTools: { "enabled": true }` and grant each
 permitted name through the token's `applicationTools` array. Host and token review

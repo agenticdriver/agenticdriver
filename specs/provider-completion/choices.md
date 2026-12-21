@@ -89,3 +89,15 @@ An empty catalog is no longer the guard, and a successful native answer alone is
 not proof of this replacement boundary. Independent review and the installed SDK
 email/native-write qualification passed; the actual receipt and its limits live
 in [the execution evidence](../../docs/validation/antigravity-sdk-2026-11-06.md).
+
+## Reversed for workspace mode only: approval while the native process runs
+
+The rule above ("each tool step closes its native process before application
+approval/effects") still holds for restricted mode and `applicationTools: "mcp"`.
+Workspace mode (provider-harness slice 03) reverses it for that mode only: the
+native agent's own permission requests are relayed as approvals while the Codex
+process keeps running, and the decision is returned to that same process. The
+native agent owns its tools, so there is no application history to replay; the
+process has to wait. Consequences recorded with it: no application tools in a
+workspace run, no detached jobs, no resume, and an `uncertain` outcome when a
+dispatched workspace run does not complete.

@@ -130,3 +130,61 @@ remote route (replacing AD-015) were sent to the HashConnect thread and recorded
 as its slice 4c, after usagestat. Its pushback: HashConnect has no accounts yet, so
 keeping a subscription to its owner's use is AgenticDriver's policy, and a multi-user
 hosted backend keeps one HashConnect device folder per user.
+
+## Codex 0.157.0 approval methods (slice 03)
+
+Read from `openai/codex` at tag `rust-v0.157.0` (commit `00c972ed5d6f`), read-only.
+`codex-rs/app-server-protocol/src/protocol/common.rs:1761-1832` declares eleven
+server requests. Only three are approvals sent by the v2 `turn/start` path:
+
+| Method                                  | Emitted at (`codex-rs/app-server/src/`) | Reply                                      |
+| --------------------------------------- | --------------------------------------- | ------------------------------------------ |
+| `item/commandExecution/requestApproval` | `bespoke_event_handling.rs:804`         | `{ decision: accept \| decline \| … }`     |
+| `item/fileChange/requestApproval`       | `bespoke_event_handling.rs:653`         | `{ decision: accept \| decline \| … }`     |
+| `item/permissions/requestApproval`      | `bespoke_event_handling.rs:958`         | `{ permissions: <granted profile>, scope }` |
+
+The deprecated `execCommandApproval` and `applyPatchApproval` are still declared
+(`common.rs:1819-1831`, "used for Turns started via the legacy APIs"), but no
+non-test code in the tag sends them. The only construction is inside
+`#[cfg(test)] mod tests` in `outgoing_message.rs:1472`. `codex-rs/exec` and
+`codex-rs/tui` only consume them. So the adapter handles exactly the three v2
+methods and refuses every other request, the legacy pair included.
+
+What the source also settles:
+- `item/permissions/requestApproval` is reachable only through the
+  `request_permissions_tool` and `exec_permission_approvals` features, both
+  `default_enabled: false` (`codex-rs/features/src/lib.rs:1200-1222`). The
+  adapter maps it but pins both features off, so the real check cannot exercise
+  it.
+- File-change approval params carry no paths (`v2/item.rs:1627`). The paths are
+  in the `fileChange` item sent by `item/started` before the orchestrator asks
+  (`codex-rs/core/src/tools/handlers/apply_patch.rs:595`), keyed by the same call
+  id. The adapter remembers them and declines an approval for an unknown id.
+- Shell and `apply_patch` exist only when the turn has an environment
+  (`codex-rs/core/src/tools/spec_plan.rs:1041`, `:1216`); `environments: []`
+  removes them. Workspace mode therefore omits `environments` and enables
+  `shell_tool`, while restricted mode keeps every current control.
+- `thread/start.sandbox` is only the mode. Writable roots, network and the `/tmp`
+  and `$TMPDIR` exclusions are on `turn/start.sandboxPolicy`
+  (`v2/permissions.rs:557`), whose defaults leave both temp locations writable.
+- `approvalsReviewer` can route requests to Codex's automatic reviewer
+  (`v2/shared.rs`); workspace mode pins `"user"` so account config cannot bypass
+  the relay.
+
+Choices made on top of that:
+- Replies are only `accept`, `decline` or (on cancellation) none. Session-wide
+  approvals and exec-policy or network amendments are never sent, so one
+  decision covers one action.
+- A denied or expired native approval is a `decline` and the turn continues. It
+  is not `APPROVAL_DENIED`: the native agent is still running and can finish
+  without the action. Cancellation ends the run.
+- File-change approvals show paths and kinds, not diffs. A call over the
+  128,000-byte approval bound is declined without relaying.
+- The outcome is `uncertain` from the moment the workspace turn is dispatched,
+  because in-folder writes happen without asking.
+- The `approveTools` and workspace-id grant checks sit with the existing
+  `FORBIDDEN` checks in `server.ts`. Embedded callers are trusted, as for every
+  other grant.
+- Containment compares canonical paths case-sensitively. On a case-insensitive
+  filesystem a differently cased path that resolves to the same directory is
+  only accepted if `realpath` returns the canonical case.

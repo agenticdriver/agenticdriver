@@ -90,3 +90,115 @@ actual proposals, approvals, application reads, denial, uncertainty and restart
 recovery. The earlier [offline report](validation/codex-application-tools-2026-09-26.md)
 is retained as historical protocol evidence. Capability availability does not qualify every model
 or account, and no fallback is introduced.
+
+## Workspace mode (Codex) — unreleased
+
+Restricted mode stays the default. Workspace mode is a separate opt-in in which
+the native agent uses its **own** file and shell tools inside one folder the host
+has granted, and every permission request the agent raises reaches the
+application as an ordinary [approval](approvals.md). It is development source
+for **Codex CLI 0.157.0 on Linux x64** only; the provider advertises
+`capabilities.workspace`.
+
+The host names folders; callers name only an id:
+
+```json
+{
+  "workspaces": [{ "id": "brand-brief", "path": "/srv/brand/brief" }],
+  "approvals": { "interactive": true },
+  "tokens": [
+    {
+      "id": "brand-app",
+      "subject": "brand-app",
+      "providers": ["my-codex"],
+      "workspaces": ["brand-brief"],
+      "approveTools": [
+        "native_command",
+        "native_file_change",
+        "native_permission"
+      ],
+      "tokenRef": { "source": "file", "path": "credentials/brand-app.token" }
+    }
+  ]
+}
+```
+
+A run selects it with `workspace: "brand-brief"`. A remote caller never sends a
+path. The host resolves the configured path with `realpath` when the run starts.
+
+### What is checked before dispatch
+
+A workspace run is rejected before the native agent starts unless all of these
+hold:
+
+- the provider advertises `workspace`;
+- the run names a configured workspace id, and the caller's token grants it;
+- the run has an interactive approval policy (`approvals`, so `stream()`), or the
+  host has an `approve` callback;
+- the caller's `approveTools` grant includes all three reserved names,
+  `native_command`, `native_file_change` and `native_permission`;
+- the run selects no `tools` or `applicationTools`. One run is either a workspace
+  run or an application-tool run, never both;
+- it is not a detached job.
+
+The reserved `native_*` names belong to the SDK: neither a host tool nor an
+application tool may use a name that starts with `native_`.
+
+### How permission requests are relayed
+
+Codex starts with its `workspace-write` sandbox. The folder is the working
+directory and the only writable root. `/tmp`, `$TMPDIR` and network access are
+excluded. Approval requests go to the user reviewer (`on-request`), never to
+Codex's automatic reviewer.
+
+Codex 0.157.0 raises three approval requests. Each becomes one approval with a
+reserved name:
+
+| Codex request                           | Approval name        | Arguments shown to the reviewer                                |
+| --------------------------------------- | -------------------- | -------------------------------------------------------------- |
+| `item/commandExecution/requestApproval` | `native_command`     | `command`, `cwd`, optional `reason`, network host, extra paths |
+| `item/fileChange/requestApproval`       | `native_file_change` | each changed `path` and its `kind`, optional `reason`          |
+| `item/permissions/requestApproval`      | `native_permission`  | requested read/write paths, network, optional `reason`         |
+
+Every other request Codex can send (questions, MCP elicitations, dynamic tools,
+token refresh, attestation, clock reads) is refused, and the run fails.
+
+The approval events are the existing `approval.requested` and
+`approval.resolved`. They arrive while the native turn is still running, and
+the decision is the usual `decideApproval` call with the same subject and grant
+rules. The native activity itself is reported as `run.progress`.
+
+| Decision                    | What Codex receives       | Run                                                  |
+| --------------------------- | ------------------------- | ---------------------------------------------------- |
+| `approve`                   | `accept` (this call only) | continues                                            |
+| `deny`, or approval expiry  | `decline`                 | continues; the agent is told the action was declined |
+| `cancel`, abort, disconnect | none; process ends        | `run.cancelled`                                      |
+
+Approval never grants "for the session" or a standing rule; each request is
+decided on its own.
+
+Requests that name a location outside the folder are declined by the SDK
+**without** asking the application: a file change with a path or grant root
+outside it, a command whose working directory is outside it, or a permission
+request for an outside path. Paths are compared after resolving symlinks and
+`..`, and comparison is case-sensitive. A file-change request whose paths Codex
+did not report first, or a request too large to show for review, is also
+declined.
+
+### Limits
+
+- **In-folder actions run without asking.** Only what Codex asks about is
+  relayed. Writes inside the folder, and commands Codex's sandbox already
+  allows, run without an approval. Grant a folder only if anything in it may be
+  changed.
+- **This is not an OS boundary.** Containment is Codex's own sandbox plus the
+  relay. The sandbox lets commands _read_ outside the folder. An approved
+  command escalation runs outside Codex's sandbox, and the SDK can check its
+  working directory and requested paths but not what the shell text does. Keep
+  untrusted work in separate OS users or containers.
+- **No application tools in the same run.** The application-tool bridge closes
+  the native process for each proposal, which workspace mode cannot do.
+- **No detached jobs and no resume.** If the run fails, is cancelled or the host
+  restarts after the native turn has started, the outcome is `uncertain`:
+  in-folder changes may already exist. Pending approvals are process-local and
+  are never restored. Inspect the folder before starting a replacement run.
