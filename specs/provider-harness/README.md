@@ -252,8 +252,8 @@ Rationale, rejected alternatives and the T3 Code research are in [choices.md](ch
    interaction is `device-code` | `browser-code { url }`; one write-only
    `submit { id, code }`. Defined in 04; reused by 05 and 08.
 4. **Execution owner per vendor** — Codex: `codex-app-server.ts`. Claude: the Agent SDK
-   owner from 06. ACP agents: the ACP adapter from 08 plus data-only registry entries.
-   Gemini CLI: what remains of `local-cli.ts`. Claude: `claude-agent.ts`.
+   owner from 06, `claude-agent.ts`. ACP agents: the ACP adapter from 08 plus
+   data-only registry entries. Gemini CLI: what remains of `local-cli.ts`.
 
 ## Single-owner invariants (every pass inherits these)
 
