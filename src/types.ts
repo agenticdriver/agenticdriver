@@ -331,6 +331,8 @@ export interface RunOptions {
   sessionOperations?: readonly SessionOperation[];
   /** Trusted host/token additions to application tool approval policy; never accepted in request JSON. */
   applicationToolApprovals?: readonly string[];
+  /** Trusted workspace ids the caller may name; omitted only for embedded callers. Never from request JSON. */
+  workspaces?: readonly string[];
   signal?: AbortSignal;
   subject?: string;
 }

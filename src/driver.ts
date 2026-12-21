@@ -713,8 +713,20 @@ export class AgenticDriver {
         "INVALID_RUN_ID",
         "A trusted run identity must be a UUID.",
       );
+    // Resolve and match the grant before any operation is claimed, so a refusal
+    // never leaves an uncertain record.
+    const workspaceRoot = request.workspace
+      ? await this.workspaces.root(request.workspace, options.workspaces)
+      : undefined;
     if (!request.idempotencyKey) {
-      yield* this.execute(request, options, runId, provider, usagePolicy);
+      yield* this.execute(
+        request,
+        options,
+        runId,
+        provider,
+        usagePolicy,
+        workspaceRoot,
+      );
       return;
     }
     if (options.signal?.aborted)
@@ -788,6 +800,7 @@ export class AgenticDriver {
         runId,
         provider,
         usagePolicy,
+        workspaceRoot,
       )) {
         await claim.writer.append(event);
         last = event;
@@ -891,11 +904,8 @@ export class AgenticDriver {
     runId: string,
     provider: ProviderAdapter,
     usagePolicy: UsagePolicy,
+    workspaceRoot?: string,
   ): AsyncGenerator<RunEvent> {
-    // Resolve before any state is claimed, so an unavailable folder rejects the request.
-    const workspaceRoot = request.workspace
-      ? await this.workspaces.root(request.workspace)
-      : undefined;
     const selectedTools = this.selectedTools(request, options);
     const resourceIdentity = usagePolicy.identity(
       request.provider,
@@ -959,7 +969,8 @@ export class AgenticDriver {
     let admission: AdmissionTicket | undefined;
     let status: UsageRecord["status"] = "cancelled";
     let toolOutcomePending = false;
-    // In-folder writes happen without asking, so a dispatched workspace turn is uncertain.
+    // In-folder writes happen without asking, so a workspace run is uncertain once it is
+    // handed to the provider. This over-reports a provider that fails before starting.
     let workspaceDispatched = false;
     let resolved: Awaited<ReturnType<typeof resolveContext>> | undefined;
     let retrieval: RetrievalResult | undefined;
@@ -1467,7 +1478,7 @@ export class AgenticDriver {
         : workspaceDispatched
           ? new DriverError(
               cause.code,
-              "The workspace run stopped after the native agent started. Changes in the folder are uncertain; inspect it before any replacement run.",
+              "The workspace run stopped after it was handed to the native agent. Changes in the folder are uncertain; inspect it before any replacement run.",
               false,
               "uncertain",
             )

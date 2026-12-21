@@ -33,6 +33,9 @@ import {
 } from "../src/providers/codex-workspace.js";
 import { codex, geminiCli } from "../src/providers/index.js";
 import { serve } from "../src/server.js";
+import { validateHostConfig } from "../src/host.js";
+import { JobService } from "../src/jobs.js";
+import { SqliteJobStore } from "../src/sqlite-job-store.js";
 import type { EventPayload, ExecutionContext, ToolCall } from "../src/types.js";
 import { Workspaces, withinWorkspace } from "../src/workspace.js";
 
@@ -559,11 +562,13 @@ test("a remote workspace run needs the workspace grant and every native approval
       body: JSON.stringify({ ...workspaceRequest, approvals: interactive }),
     });
   try {
-    for (const name of ["nogrant", "partial"]) {
-      const response = await post(name);
-      assert.equal(response.status, 403, name);
-      assert.equal((await response.json()).error.code, "FORBIDDEN");
-    }
+    // The workspace owner matches the grant without revealing whether the id exists.
+    const ungranted = await post("nogrant");
+    assert.equal(ungranted.status, 400);
+    assert.equal((await ungranted.json()).error.code, "UNKNOWN_WORKSPACE");
+    const partial = await post("partial");
+    assert.equal(partial.status, 403);
+    assert.equal((await partial.json()).error.code, "FORBIDDEN");
     // Positive control: the full grant passes authorization and reaches the adapter,
     // which finds no executable. A dispatched workspace turn reports an uncertain outcome.
     const response = await post("full");
@@ -865,4 +870,76 @@ test("workspace grants come from host configuration, not paired connection grant
   };
   assert.deepEqual(AccessPolicySchema.parse(grant).workspaces, ["brand"]);
   assert.equal("workspaces" in ConnectionGrantSchema.parse(grant), false);
+});
+
+test("host configuration validates workspace ids and token grants", () => {
+  const base = {
+    version: 1,
+    providers: [{ kind: "codex", id: "codex" }],
+    workspaces: [{ id: "brand", path: "workspaces/brand" }],
+    tokens: [
+      {
+        id: "brand-app",
+        subject: "brand-app",
+        tokenRef: { file: "credentials/brand-app.token" },
+        providers: ["codex"],
+        workspaces: ["brand"],
+        approveTools: [
+          "native_command",
+          "native_file_change",
+          "native_permission",
+        ],
+      },
+    ],
+  };
+  assert.equal(validateHostConfig(base).workspaces?.[0]?.id, "brand");
+  for (const invalid of [
+    {
+      ...base,
+      workspaces: [...base.workspaces, { id: "brand", path: "other" }],
+    },
+    { ...base, tokens: [{ ...base.tokens[0], workspaces: ["other"] }] },
+    { ...base, workspaces: [{ id: "../brand", path: "x" }] },
+  ])
+    assert.throws(() => validateHostConfig(invalid), {
+      code: "INVALID_CONFIG",
+    });
+});
+
+test("workspace runs cannot be detached jobs", async (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64") {
+    t.skip("Codex workspace mode is qualified on Linux x64 only");
+    return;
+  }
+  const f = await folders();
+  const store = await SqliteJobStore.open(join(f.base, "jobs.sqlite"), {
+    retentionMs: 60_000,
+    maxJobs: 10,
+    maxJobsPerSubject: 10,
+  });
+  const principal = {
+    subject: "brand-app",
+    providers: ["codex"],
+    jobs: ["submit" as const],
+  };
+  const service = await JobService.open(
+    workspaceDriver({
+      approve: () => false,
+      workspaces: [{ id: "brand", path: f.root }],
+    }),
+    { store, resolvePrincipal: () => principal },
+  );
+  try {
+    await assert.rejects(
+      service.submit(
+        { key: "shortlist-1", request: workspaceRequest },
+        "brand-app",
+      ),
+      { code: "JOB_REQUEST_UNSUPPORTED" },
+    );
+  } finally {
+    await service.close();
+    await store.close().catch(() => {});
+    await f.close();
+  }
 });

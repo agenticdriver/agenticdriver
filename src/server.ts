@@ -662,11 +662,11 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
             (request.retrieval &&
               !principal.retrieval.search.includes(request.retrieval.corpus)) ||
             // A workspace caller must be able to decide every native request it can raise.
+            // The workspace grant itself is matched by the workspace owner.
             (request.workspace &&
-              (!principal.workspaces.includes(request.workspace) ||
-                NATIVE_PERMISSION_TOOLS.some(
-                  (name) => !principal.approveTools.includes(name),
-                ))))) ||
+              NATIVE_PERMISSION_TOOLS.some(
+                (name) => !principal.approveTools.includes(name),
+              )))) ||
         (retrievalOperation &&
           !principal.retrieval[
             retrievalOperation === "ingest" ? "index" : retrievalOperation
@@ -723,6 +723,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
         applicationToolApprovals: principal.applicationTools
           .filter((grant) => grant.requiresApproval !== false)
           .map((grant) => grant.name),
+        workspaces: principal.workspaces,
       };
       if (retrievalOperation) {
         await runOptions.admission();
@@ -1023,6 +1024,7 @@ function statusFor(code: string) {
       "OPERATION_RECORD_LIMIT",
       "HOST_SHUTTING_DOWN",
       "HOST_STARTING",
+      "WORKSPACE_UNAVAILABLE",
       "RESOURCE_POLICY_UNAVAILABLE",
     ].includes(code)
   )
@@ -1067,6 +1069,9 @@ function statusFor(code: string) {
       "UNSUPPORTED_MODEL",
       "UNSUPPORTED_TOOLS",
       "UNSUPPORTED_CAPABILITY",
+      "UNKNOWN_WORKSPACE",
+      "WORKSPACE_TOOLS_CONFLICT",
+      "RESERVED_TOOL_NAME",
       "UNSUPPORTED_PROTOCOL_VERSION",
       "INVALID_RETRIEVAL",
       "INVALID_INGESTION",
