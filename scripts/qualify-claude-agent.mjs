@@ -4,7 +4,8 @@
 // @agenticdriver/sdk pack and the @anthropic-ai/claude-agent-sdk@0.3.282 peer.
 //
 //   node qualify-claude-agent.mjs --url http://127.0.0.1:PORT/ --token-file PATH \
-//     --provider ID --tools-provider ID --model MODEL --binary ABS_PATH --receipt PATH
+//     --provider ID --tools-provider ID --model MODEL --binary ABS_PATH --receipt PATH \
+//     [--cases literature,continuation,approve,deny,cancel,cancel-tools]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { open, readFile } from "node:fs/promises";
@@ -211,7 +212,10 @@ try {
           record.executed === undefined &&
           !record.result;
   }
-  if (cases.has("cancel")) {
+  // "cancel-tools" keeps the owned MCP helper alive during the cancelled turn.
+  for (const name of ["cancel", "cancel-tools"]) {
+    if (!cases.has(name)) continue;
+    const tools = name === "cancel-tools";
     const controller = new AbortController();
     const before = {
       cli: nativeProcesses().length,
@@ -219,17 +223,22 @@ try {
     };
     let during;
     const record = await run(
-      "cancel",
+      name,
       {
-        provider: values.provider,
+        provider: tools ? values["tools-provider"] : values.provider,
+        ...(tools
+          ? { tools: ["save_evidence_note"], applicationTools: [evidenceTool] }
+          : {}),
         model: values.model,
         input: literature.input.replace(
           "Use at most 160 words.",
-          "Write a thorough 1,200-word review in prose.",
+          tools
+            ? "Write a thorough 1,200-word review in prose. Do not call any tool."
+            : "Write a thorough 1,200-word review in prose.",
         ),
         retry: { maxAttempts: 1 },
         maxSteps: 1,
-        metadata: { validation: "provider-harness-06", step: "cancel" },
+        metadata: { validation: "provider-harness-06", step: name },
       },
       async (event, rec) => {
         if (event.type === "text.delta" && !during) {
@@ -257,8 +266,11 @@ try {
       goneAfterMs,
       after: { cli: nativeProcesses(), helper: helperProcesses() },
     };
-    receipt.checks.cancel =
-      during?.cli > 0 && goneAfterMs !== undefined && !record.result;
+    receipt.checks[name] =
+      during?.cli > 0 &&
+      (!tools || during?.helper > 0) &&
+      goneAfterMs !== undefined &&
+      !record.result;
   }
   receipt.status = Object.values(receipt.checks).every(Boolean)
     ? "passed"
