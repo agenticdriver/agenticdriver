@@ -6,32 +6,40 @@ import { ApplicationToolGrantSchema } from "./tool-types.js";
 import { RetrievalIdSchema } from "./retrieval-types.js";
 
 const names = z.array(z.string().min(1).max(256)).max(256);
+const grant = {
+  manageProviders: z.boolean().optional(),
+  subject: z.string().min(1).max(128),
+  providers: names,
+  tools: names.default([]),
+  approveTools: names.default([]),
+  applicationTools: ApplicationToolGrantSchema.array().max(32).default([]),
+  jobs: JobOperationSchema.array().max(3).default([]),
+  sessions: SessionOperationSchema.array().max(4).default([]),
+  retrieval: z
+    .object({
+      search: RetrievalIdSchema.array().max(256).default([]),
+      index: RetrievalIdSchema.array().max(256).default([]),
+      delete: RetrievalIdSchema.array().max(256).default([]),
+      retire: RetrievalIdSchema.array().max(256).default([]),
+    })
+    .default({ search: [], index: [], delete: [], retire: [] }),
+};
+const uniqueApplicationTools = (policy: {
+  applicationTools: { name: string }[];
+}) =>
+  new Set(policy.applicationTools.map((tool) => tool.name)).size ===
+  policy.applicationTools.length;
+/** What a paired connection can be granted. Workspace grants come only from host configuration. */
+export const ConnectionGrantSchema = z
+  .object(grant)
+  .refine(uniqueApplicationTools);
 export const AccessPolicySchema = z
   .object({
-    manageProviders: z.boolean().optional(),
-    subject: z.string().min(1).max(128),
-    providers: names,
-    tools: names.default([]),
-    approveTools: names.default([]),
+    ...grant,
     /** Host workspace ids this caller may name; never paths. */
     workspaces: names.default([]),
-    applicationTools: ApplicationToolGrantSchema.array().max(32).default([]),
-    jobs: JobOperationSchema.array().max(3).default([]),
-    sessions: SessionOperationSchema.array().max(4).default([]),
-    retrieval: z
-      .object({
-        search: RetrievalIdSchema.array().max(256).default([]),
-        index: RetrievalIdSchema.array().max(256).default([]),
-        delete: RetrievalIdSchema.array().max(256).default([]),
-        retire: RetrievalIdSchema.array().max(256).default([]),
-      })
-      .default({ search: [], index: [], delete: [], retire: [] }),
   })
-  .refine(
-    (policy) =>
-      new Set(policy.applicationTools.map((tool) => tool.name)).size ===
-      policy.applicationTools.length,
-  );
+  .refine(uniqueApplicationTools);
 export type AccessPolicy = z.input<typeof AccessPolicySchema>;
 export interface AuthenticatedPrincipal extends AccessPolicy {
   /** Opaque authorization reference, never a bearer or provider credential. */

@@ -140,6 +140,9 @@ pub struct RunRequest {
     pub application_tools: Vec<ApplicationToolDefinition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approvals: Option<ApprovalPolicy>,
+    /// A host-configured workspace id, never a path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retrieval: Option<RetrievalRequest>,
     pub provider: String,

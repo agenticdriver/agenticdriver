@@ -38,6 +38,7 @@ type Request struct {
 	Session              *SessionHandle              `json:"session,omitempty"`
 	ApplicationTools     []ApplicationToolDefinition `json:"applicationTools,omitempty"`
 	Approvals            *ApprovalPolicy             `json:"approvals,omitempty"`
+	Workspace            string                      `json:"workspace,omitempty"`
 	Retrieval            *RetrievalRequest           `json:"retrieval,omitempty"`
 	Attachments          []ContextInput              `json:"attachments,omitempty"`
 	OutputArtifact       *ArtifactRequest            `json:"outputArtifact,omitempty"`

@@ -94,6 +94,7 @@ class RunRequest(_RunRequest, total=False):
     retry: RetryPolicy
     applicationTools: list["ApplicationToolDefinition"]
     approvals: "ApprovalPolicy"
+    workspace: str
     tools: list[str]
     requiredCapabilities: list[str]
     maxSteps: int

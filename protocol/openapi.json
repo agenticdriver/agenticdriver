@@ -3738,6 +3738,10 @@
                 "required": ["mode", "idlePolicy"],
                 "additionalProperties": false
               },
+              "workspace": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
+              },
               "applicationTools": {
                 "minItems": 1,
                 "maxItems": 32,
@@ -6295,6 +6299,10 @@
             },
             "required": ["mode", "idlePolicy"],
             "additionalProperties": false
+          },
+          "workspace": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
           },
           "applicationTools": {
             "minItems": 1,

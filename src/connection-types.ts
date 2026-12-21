@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { AccessPolicySchema } from "./authorization.js";
+import { ConnectionGrantSchema } from "./authorization.js";
 import { DriverError } from "./errors.js";
 import { secureBaseUrl } from "./security.js";
 
 const opaque = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const CreateInvitationSchema = z
   .object({
-    grant: AccessPolicySchema,
+    grant: ConnectionGrantSchema,
     expiresInSeconds: z.number().int().min(30).max(3600).default(600),
     connectionLifetimeSeconds: z
       .number()
@@ -19,7 +19,7 @@ export const CreateInvitationSchema = z
 export type CreateInvitation = z.input<typeof CreateInvitationSchema>;
 export const ConnectionInfoSchema = z.object({
   id: z.uuid(),
-  grant: AccessPolicySchema,
+  grant: ConnectionGrantSchema,
   createdAt: z.iso.datetime({ offset: true }),
   expiresAt: z.iso.datetime({ offset: true }),
   /** Optional observations since this host process started, not a persistent online status. */
