@@ -132,7 +132,8 @@ export interface SetupMethodContext {
 export interface SetupMethod {
   id: string;
   kind: string;
-  interaction: ProviderSetupInteraction["type"];
+  /** `none`: the native runtime completes sign-in itself and the attempt only verifies. */
+  interaction: ProviderSetupInteraction["type"] | "none";
   /** `browser-code` URLs must use one of these origins. */
   browserOrigins?: readonly string[];
   /** Attempt lifetime, at most 15 minutes (the default). */
