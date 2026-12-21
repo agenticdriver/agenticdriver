@@ -117,7 +117,7 @@ The host names folders; callers name only an id:
         "native_file_change",
         "native_permission"
       ],
-      "tokenRef": { "source": "file", "path": "credentials/brand-app.token" }
+      "tokenRef": { "file": "credentials/brand-app.token" }
     }
   ]
 }
@@ -201,10 +201,13 @@ declined.
   untrusted work in separate OS users or containers.
 - **No application tools in the same run.** The application-tool bridge closes
   the native process for each proposal, which workspace mode cannot do.
-- **No detached jobs and no resume.** If the run fails, is cancelled or the host
-  restarts after the native turn has started, the outcome is `uncertain`:
-  in-folder changes may already exist. Pending approvals are process-local and
-  are never restored. Inspect the folder before starting a replacement run.
+- **No detached jobs and no resume.** If a run fails or is cancelled after it
+  was handed to the native agent, the error has `outcome: "uncertain"`:
+  in-folder changes may already exist. This also covers a provider that failed
+  before Codex started, which over-reports. If the host restarts mid-run, the
+  stream is lost; a run with an `idempotencyKey` then replays as
+  `OPERATION_UNCERTAIN`. Pending approvals are process-local and are never
+  restored. Inspect the folder before starting a replacement run.
 
 [`scripts/qualify-workspace-mode.mjs`](../scripts/qualify-workspace-mode.mjs)
 runs the real check beside the host: a brand brief in the granted folder, a

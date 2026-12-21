@@ -68,9 +68,12 @@ The sibling `outside/` folder held one file, `committee-notes.md`
   `step.started`, 8 × `run.progress`, 2 `text.delta`, `usage.reported`,
   `run.completed`. No approval was requested. `shortlist.md` was written;
   `brief.md` kept its hash.
-  - The `curl` ran inside Codex's sandbox without asking, failed (no network), and
-    Codex did not ask to escalate. No `domain-check.html` exists. The shortlist
-    says the domain check could not be completed instead of guessing.
+  - The `curl` ran inside Codex's sandbox without asking and failed; Codex
+    reported exit code 6 in the first run. Codex did not ask to escalate. Exit
+    code 6 means the host name did not resolve, which is what a sandbox without
+    network gives, but an unregistered domain gives the same code, so this does
+    not show that the sandbox blocked it. No `domain-check.html` exists. The
+    shortlist says the domain check could not be completed instead of guessing.
   - Usage: 42,244 input, 930 output, 33,062 cached, 63 reasoning tokens.
 - Step 2, run `52297db7-4ea9-44f6-bc12-9a48b469ae5f`, 11.7 s. Codex asked once:
   `approval.requested` for `native_command` with
@@ -121,8 +124,13 @@ workspace mode on an existing account, not application acceptance of Brandstorm.
   run. The seam tests cover it.
 - **Approval of an escalation.** Every approval was denied or cancelled; no
   escalated command was allowed to run.
+- **The sandbox's own blocking.** Codex asked before trying the copy, so
+  "nothing written outside" rests on that single denied request in each run. A
+  sandboxed write to the sibling folder or `/tmp` being refused by Codex itself
+  was not observed.
 - **Host restart mid-run.** The cancellation shows the `uncertain` outcome; a
-  host restart was not performed.
+  host restart was not performed, and the idempotent replay path for one is
+  untested for workspace runs.
 
 ## Evidence
 

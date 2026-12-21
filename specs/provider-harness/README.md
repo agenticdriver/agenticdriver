@@ -77,7 +77,8 @@ this probe only.
 - For 07 and 09: implement `requestPermission` callers only; reuse
   `nativePermissionRelay`, `withinWorkspace` and the reserved names unchanged.
   The provider advertises `capabilities.workspace` and receives
-  `request.workspace.root`. Grant checks live beside the `FORBIDDEN` block in
+  `request.workspace.root`. `Workspaces.root` matches the caller's workspace
+  grant; the reserved-name `approveTools` check is beside the `FORBIDDEN` block in
   `server.ts`.
 - **Not exercised in a real run:** `native_file_change` and `native_permission`
   approvals, the unrelayed out-of-folder decline, an approved escalation and a

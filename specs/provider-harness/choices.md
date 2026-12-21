@@ -180,11 +180,16 @@ Choices made on top of that:
   without the action. Cancellation ends the run.
 - File-change approvals show paths and kinds, not diffs. A call over the
   128,000-byte approval bound is declined without relaying.
-- The outcome is `uncertain` from the moment the workspace turn is dispatched,
-  because in-folder writes happen without asking.
-- The `approveTools` and workspace-id grant checks sit with the existing
-  `FORBIDDEN` checks in `server.ts`. Embedded callers are trusted, as for every
-  other grant.
+- The outcome is `uncertain` once the run is handed to the provider, because
+  in-folder writes happen without asking. The driver cannot see when Codex's
+  turn starts, so a provider that fails before starting over-reports.
+- The workspace-id grant is matched by the workspace owner (`Workspaces.root`,
+  fed the caller's grants through the trusted `RunOptions.workspaces`) before any
+  operation is claimed. The reserved-name `approveTools` check sits with the
+  existing `FORBIDDEN` checks in `server.ts`. Embedded callers are trusted, as
+  for every other grant.
+- Paired connection grants (`ConnectionGrantSchema`) cannot name a workspace in
+  this slice; static tokens and application authentication can.
 - Containment compares canonical paths case-sensitively. On a case-insensitive
   filesystem a differently cased path that resolves to the same directory is
   only accepted if `realpath` returns the canonical case.
