@@ -53,6 +53,8 @@ export function runProcess(
     /** Parse stdout without retaining a second copy of native protocol data. */
     retainOutput?: boolean;
     onLine?: (line: string) => void;
+    /** Diagnostic stderr lines, for native flows that print an interaction there. */
+    onStderrLine?: (line: string) => void;
     /** Interactive stdin for native JSON-RPC. Mutually exclusive with input. */
     onStart?: (write: (data: string) => void, end: () => void) => void;
     acceptedExitCodes?: number[];
@@ -77,15 +79,19 @@ export function runProcess(
     const chunks: Buffer[] = [];
     const diagnostic: Buffer[] = [];
     let diagnosticBytes = 0;
-    const decoder = new StringDecoder("utf8");
-    let pendingLine = "";
-    const acceptText = (text: string, end = false) => {
-      if (!options.onLine || failure) return;
-      pendingLine += text;
-      const lines = pendingLine.split(/\r?\n/);
-      pendingLine = end ? "" : lines.pop()!;
-      for (const line of lines) if (line.trim()) options.onLine(line);
+    const lineReader = (onLine?: (line: string) => void) => {
+      const decoder = new StringDecoder("utf8");
+      let pending = "";
+      return (chunk?: Buffer) => {
+        if (!onLine || failure) return;
+        pending += chunk ? decoder.write(chunk) : decoder.end();
+        const lines = pending.split(/\r?\n/);
+        pending = chunk ? lines.pop()! : "";
+        for (const line of lines) if (line.trim()) onLine(line);
+      };
     };
+    const acceptText = lineReader(options.onLine);
+    const acceptStderr = lineReader(options.onStderrLine);
     let bytes = 0,
       exited = false,
       failure: unknown,
@@ -130,7 +136,7 @@ export function runProcess(
     child.stdout.on("data", (chunk: Buffer) => {
       receive(chunk, options.retainOutput !== false);
       try {
-        acceptText(decoder.write(chunk));
+        acceptText(chunk);
       } catch (error) {
         failure = error;
         stop();
@@ -138,6 +144,12 @@ export function runProcess(
     });
     child.stderr.on("data", (chunk: Buffer) => {
       receive(chunk, options.includeStderr ?? false);
+      try {
+        acceptStderr(chunk);
+      } catch (error) {
+        failure = error;
+        stop();
+      }
       if (options.classifyExit && diagnosticBytes < 65_536) {
         const part = chunk.subarray(0, 65_536 - diagnosticBytes);
         diagnostic.push(part);
@@ -166,7 +178,8 @@ export function runProcess(
       if (killTimer) clearTimeout(killTimer);
       try {
         options.onExit?.(code);
-        acceptText(decoder.end(), true);
+        acceptText();
+        acceptStderr();
       } catch (error) {
         failure ??= error;
       }

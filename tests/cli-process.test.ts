@@ -206,3 +206,24 @@ test(
     );
   },
 );
+
+test("stderr lines reach their own reader without entering stdout or retained output", async () => {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const output = await runProcess(
+    process.execPath,
+    [
+      "-e",
+      "process.stderr.write('first line\\nsplit '); setTimeout(() => { process.stderr.write('line 🌍\\nlast'); console.log('out'); }, 20);",
+    ],
+    {
+      env: {},
+      signal: AbortSignal.timeout(5000),
+      onLine: (line) => stdout.push(line),
+      onStderrLine: (line) => stderr.push(line),
+    },
+  );
+  assert.deepEqual(stderr, ["first line", "split line 🌍", "last"]);
+  assert.deepEqual(stdout, ["out"]);
+  assert.equal(output, "out\n");
+});
