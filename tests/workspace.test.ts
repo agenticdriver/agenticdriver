@@ -18,6 +18,10 @@ import {
   type ApprovalAuditRecord,
 } from "../src/approvals.js";
 import type { ApprovalPolicy, ApprovalRequest } from "../src/approval-types.js";
+import {
+  AccessPolicySchema,
+  ConnectionGrantSchema,
+} from "../src/authorization.js";
 import { AgenticDriver } from "../src/driver.js";
 import { DriverError } from "../src/errors.js";
 import { withProgress } from "../src/progress.js";
@@ -851,4 +855,14 @@ setInterval(() => {}, 1000);`;
       }),
     { code: "APPROVAL_NOT_FOUND" },
   );
+});
+
+test("workspace grants come from host configuration, not paired connection grants", () => {
+  const grant = {
+    subject: "brand-app",
+    providers: ["codex"],
+    workspaces: ["brand"],
+  };
+  assert.deepEqual(AccessPolicySchema.parse(grant).workspaces, ["brand"]);
+  assert.equal("workspaces" in ConnectionGrantSchema.parse(grant), false);
 });

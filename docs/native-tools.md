@@ -125,6 +125,9 @@ The host names folders; callers name only an id:
 
 A run selects it with `workspace: "brand-brief"`. A remote caller never sends a
 path. The host resolves the configured path with `realpath` when the run starts.
+Workspace grants come from host configuration: a static token's `workspaces`, or
+the `workspaces` of a principal returned by application authentication. A paired
+connection's grant cannot name a workspace yet.
 
 ### What is checked before dispatch
 
@@ -202,3 +205,7 @@ declined.
   restarts after the native turn has started, the outcome is `uncertain`:
   in-folder changes may already exist. Pending approvals are process-local and
   are never restored. Inspect the folder before starting a replacement run.
+
+[`scripts/qualify-workspace-mode.mjs`](../scripts/qualify-workspace-mode.mjs)
+runs the real check beside the host: a brand brief in the granted folder, a
+shortlist written there, every approval denied, and nothing changed outside.
