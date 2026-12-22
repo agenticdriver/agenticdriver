@@ -1,4 +1,8 @@
-# 07 — Claude workspace mode
+# 07 — Claude sandboxed mode
+
+Written before slice 14 replaced workspace mode. Read "workspace mode" as `sandboxed`:
+Claude runs inside `src/sandbox.ts`, `capabilities.sandboxed` is advertised, and Claude's
+own Bash sandbox keeps its commands away from the account profile.
 
 ## Contract unlocked
 Workspace mode on Claude through the Agent SDK's `canUseTool`, using contracts 1–2

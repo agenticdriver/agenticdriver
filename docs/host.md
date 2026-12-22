@@ -400,7 +400,7 @@ A token may run an agent with its own tools in an OS sandbox when its `approveTo
 includes the three `native_*` names. To let such a run work in a folder of yours, list
 it as `workspaces: [{ "id", "path" }]` (a relative path is resolved from the
 configuration directory) and grant the id through the token's `workspaces` array. See
-[sandboxed mode](native-tools.md#sandboxed-mode-codex-unreleased), including what the
+[sandboxed mode](native-tools.md#sandboxed-mode-unreleased), including what the
 host needs.
 
 `deviceMode: { "enabled": true }` with `deviceAccess` on a token gives that token **full

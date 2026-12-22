@@ -121,6 +121,7 @@ const etc = [
   "alternatives",
   "ca-certificates",
   "ca-certificates.conf",
+  "claude-code", // An administrator's managed settings must keep applying.
   "codex", // An administrator's Codex requirements must keep applying.
   "crypto-policies",
   "fonts",

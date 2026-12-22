@@ -114,7 +114,8 @@ every run stay in place and still fail closed.
   cancellation behaves as expected. Every run's parser fails closed on these;
 - that Codex asks for approval in sandboxed and on-device mode, and that its own sandbox holds. The
   check does confirm that Codex accepts and activates the permission profile that hides
-  the account from its commands;
+  the account from its commands. For Claude Code it confirms that a sandbox is demanded
+  (without its tools, Claude Code must refuse to start), not what that sandbox denies;
 - for Antigravity, everything after `initialize`, including its hook gate.
 
 ## Management contract

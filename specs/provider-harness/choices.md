@@ -526,3 +526,31 @@ Codex 0.157.0 (`00c972e`) and 0.179.0 (`def35dc`), read in source and run on Pro
 - **Only a caller with the grant can decide** an approval of an on-device run.
 - **An unasked action stops the run.** This is a tripwire for a future Codex version, not a
   control: the action has happened by then.
+
+## Claude in sandboxed mode (slice 07)
+
+Measured on 2026-12-22 on Prometheus with Claude Code 2.1.353 and 2.1.282
+([note](../../docs/validation/provider-harness-07-2026-12-22.md)).
+
+- **Claude Code's own sandbox keeps commands from the sign-in.** Without it, an approved
+  command read a marker in the profile. A mount cannot help, because the process and its
+  commands share what is mounted. Permission denies alone cannot either: they read the
+  command's text, not what it does. The sandbox works unmodified inside ours, so its weaker
+  nested setting is not used.
+- **`--restricted` for the file tools**, which that sandbox does not cover. Rejected: deny
+  rules for the profile, which `--restricted` made redundant and which need escaping for
+  unusual paths; and leaving out the file tools, which would hide edits from the reviewer.
+- **Background commands are off**, so that nothing can swap a link while a file tool checks
+  it.
+- **Commands ask, except those Claude Code considers read-only.** A forced `ask` rule for
+  `Bash` would make an `ls` wait for a person although it is confined like everything else.
+- **`CLAUDE_CONFIG_DIR` is always set inside.** Without it Claude Code also wants
+  `~/.claude.json`, which would have to be mounted from the home folder.
+- **socat is mounted from the host's `PATH`** and required by name in the error. Shipping one
+  would make us a distributor of it.
+- **No API-key connections**: the key would be in the commands' environment.
+- **The sandbox demand is checked per version, only for sandboxed runs**, so that restricted
+  mode's own check is unchanged. The control is negative: with the tools missing, Claude Code
+  must refuse to start.
+- **`canUseTool` is set only in sandboxed mode.** Slice 06's reason to avoid it holds for
+  restricted mode, which still has no permission channel at all.

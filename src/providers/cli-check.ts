@@ -66,7 +66,7 @@ export const controlFailed = (rule: Pick<CliRule, "name">, control: string) =>
  * moves a managed `active` link cannot change the version under a run. The file name is
  * kept because version-manager shims dispatch on it.
  */
-async function locate(
+export async function locate(
   binary: string,
 ): Promise<{ path: string; stamp: string }> {
   if (process.platform === "win32") return { path: binary, stamp: "" };

@@ -1,12 +1,20 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Transform } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
 import { SDK_VERSION } from "../sdk-version.js";
+import { openSandbox, type Sandbox } from "../sandbox.js";
 import { sumKnownCounts } from "../usage.js";
 import type {
   ProviderAdapter,
@@ -20,8 +28,14 @@ import {
   claudeApiEnvironment,
   withoutUpdater,
 } from "./claude-api-environment.js";
+import { CLAUDE_NATIVE_TOOLS, claudePermission } from "./claude-approvals.js";
 import { claudeCliFailure, claudeLimitReset } from "./claude-cli-errors.js";
-import { checkedCli, controlFailed, type CliRule } from "./cli-check.js";
+import {
+  checkedCli,
+  controlFailed,
+  locate,
+  type CliRule,
+} from "./cli-check.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
 import { claudeAccount, cliVersion } from "./connection-metadata.js";
 import type { ApiProviderOptions } from "./http.js";
@@ -86,6 +100,65 @@ export type ClaudeCodeProviderOptions = Omit<
     | { apiKey: ApiProviderOptions["apiKey"]; accountDirectory?: never }
   );
 
+/**
+ * All of the network a sandboxed run gets: model requests, and Claude Code refreshing its
+ * own sign-in.
+ */
+export const claudeHosts = ["api.anthropic.com", "platform.claude.com"];
+/** Where the sandbox shows Claude Code and the relay tool its own sandbox needs. */
+const PROGRAMS = "/opt/agenticdriver";
+
+/** One process in the SDK's sandbox, with Claude Code's own sandbox around its commands. */
+async function claudeSandbox(input: {
+  root: string;
+  profile: string;
+  executable: string;
+  env: NodeJS.ProcessEnv;
+}): Promise<Sandbox> {
+  const socat = await locate("socat").catch(() => {
+    throw new DriverError(
+      "SANDBOX_UNAVAILABLE",
+      "Sandboxed Claude Code runs need socat. Install the socat package on the host.",
+    );
+  });
+  const sandbox = await openSandbox({
+    root: input.root,
+    profile: input.profile,
+    programs: [
+      {
+        source: await realpath(input.executable),
+        target: `${PROGRAMS}/claude`,
+      },
+      {
+        source: await realpath(socat.path),
+        target: `${PROGRAMS}/bin/socat`,
+      },
+    ],
+    env: input.env,
+    hosts: claudeHosts,
+  });
+  return {
+    ...sandbox,
+    env: {
+      ...sandbox.env,
+      ...withoutUpdater,
+      PATH: `${PROGRAMS}/bin:${sandbox.env.PATH}`,
+      CLAUDE_CONFIG_DIR: input.profile,
+      // Nothing may change the folder while a file tool, inside Claude Code, checks a path.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+    },
+  };
+}
+/** Claude Code's own sandbox, off by default: no command without it, approved or not. */
+const commandSandbox = (profile: string) => ({
+  enabled: true,
+  failIfUnavailable: true,
+  allowUnsandboxedCommands: false,
+  autoAllowBashIfSandboxed: false,
+  network: { allowedDomains: [], strictAllowlist: true },
+  filesystem: { denyRead: [profile] },
+});
+
 /** The sole Claude owner: the Claude Agent SDK driving the configured, unmodified binary. */
 export function claudeCode(
   options: ClaudeCodeProviderOptions = {},
@@ -117,6 +190,10 @@ export function claudeCode(
   const env: NodeJS.ProcessEnv = { ...cliEnvironment(), ...withoutUpdater };
   if (options.accountDirectory)
     env.CLAUDE_CONFIG_DIR = options.accountDirectory;
+  const accountProfile = options.accountDirectory ?? join(homedir(), ".claude");
+  // An explicit API key would be in the environment that the agent's commands inherit.
+  const sandboxed =
+    process.platform === "linux" && process.arch === "x64" && !apiMode;
   const authStatus = async (
     executable: string,
     cwd: string,
@@ -155,6 +232,7 @@ export function claudeCode(
         textStreaming: true,
         historyContinuation: true,
         nativeContinuation: false,
+        sandboxed,
       },
       models: options.models,
       usageStatId: "claude",
@@ -220,10 +298,18 @@ export function claudeCode(
           "UNSUPPORTED_TOOLS",
           "CLI text adapters do not expose application tools.",
         );
+      const root = request.sandbox?.root;
+      const requestPermission = context.requestPermission;
+      if (root && (!sandboxed || request.tools.length || !requestPermission))
+        throw new DriverError(
+          "SANDBOX_UNAVAILABLE",
+          "A sandboxed Claude Code run needs Linux x64, a native sign-in, no tools and an approval relay.",
+        );
       context.signal.throwIfAborted();
       const cwd = await mkdtemp(join(tmpdir(), "agenticdriver-"));
       let bridge: Bridge | undefined;
       let run: Session | undefined;
+      let sandbox: Sandbox | undefined;
       try {
         const runtimeEnv = apiMode
           ? await claudeApiEnvironment(options.apiKey!, cwd, context.signal)
@@ -257,21 +343,64 @@ export function claudeCode(
             interrupt: () => run?.stop(),
             fail: (error) => run?.stop(error),
           });
+        if (root) {
+          await checkedCli(claudeSandboxRule, executable, context.signal);
+          sandbox = await claudeSandbox({
+            root,
+            profile: accountProfile,
+            executable,
+            env: runtimeEnv,
+          });
+        }
         run = startSession(sdk, {
-          binary: executable,
-          env: runtimeEnv,
-          cwd,
+          binary: sandbox ? `${PROGRAMS}/claude` : executable,
+          env: sandbox?.env ?? runtimeEnv,
+          cwd: root ?? cwd,
           apiMode,
           model: request.model,
           bridge,
+          native: sandbox && {
+            launch: sandbox,
+            sandbox: commandSandbox(accountProfile),
+            async canUseTool(tool, input, { toolUseID }) {
+              const refuse = { behavior: "deny", message: "Declined." };
+              try {
+                if (!CLAUDE_NATIVE_TOOLS.includes(tool)) policyViolation();
+                const call = await claudePermission(
+                  tool,
+                  input,
+                  toolUseID,
+                  root!,
+                );
+                return call && (await requestPermission!(call)) === "approve"
+                  ? { behavior: "allow", updatedInput: input }
+                  : refuse;
+              } catch (error) {
+                run?.stop(
+                  error instanceof DriverError
+                    ? error
+                    : new DriverError(
+                        "INVALID_CLI_OUTPUT",
+                        "The CLI sent an invalid permission request.",
+                      ),
+                );
+                return refuse;
+              }
+            },
+          },
         });
         const session = run;
         const cancel = () => session.stop();
         context.signal.addEventListener("abort", cancel, { once: true });
         if (context.signal.aborted) cancel();
-        const stream = createClaudeStream(context, bridge);
+        const stream = createClaudeStream(context, bridge, Boolean(root));
         try {
-          await provenInventory(session.query, bridge, context.signal);
+          await provenInventory(
+            session.query,
+            bridge,
+            context.signal,
+            Boolean(root),
+          );
           session.release(
             toolsEnabled
               ? claudeToolHistory(request)
@@ -321,6 +450,7 @@ export function claudeCode(
           await run.exited;
         }
         await bridge?.close();
+        await sandbox?.close();
         await rm(cwd, { recursive: true, force: true });
       }
     },
@@ -343,9 +473,20 @@ function startSession(
     bridge?: Bridge;
     /** The version check's control pass: a session in which forbidden features appear. */
     unrestricted?: boolean;
+    /** Sandboxed mode: Claude Code's own tools, asking first. */
+    native?: {
+      /** The SDK's sandbox around the process. The version check starts without it. */
+      launch?: Pick<Sandbox, "command" | "prefix">;
+      sandbox: ReturnType<typeof commandSandbox>;
+      canUseTool(
+        tool: string,
+        input: Record<string, unknown>,
+        options: { toolUseID: string },
+      ): Promise<unknown>;
+    };
   },
 ) {
-  const { bridge, apiMode, unrestricted } = settings;
+  const { bridge, apiMode, unrestricted, native } = settings;
   const abortController = new AbortController();
   let child: ChildProcess | undefined;
   let failure: DriverError | undefined;
@@ -405,7 +546,7 @@ function startSession(
       },
       abortController,
       ...(settings.model === undefined ? {} : { model: settings.model }),
-      tools: unrestricted ? ["Read"] : [],
+      tools: native ? CLAUDE_NATIVE_TOOLS : unrestricted ? ["Read"] : [],
       allowedTools,
       mcpServers: bridge
         ? {
@@ -424,10 +565,12 @@ function startSession(
         autoMemoryEnabled: false,
         fallbackModel: [],
         switchModelsOnFlag: false,
+        ...(native ? { sandbox: native.sandbox } : {}),
       },
       persistSession: false,
-      permissionMode: "dontAsk",
-      permissionPrompts: "none",
+      ...(native
+        ? { permissionMode: "default", canUseTool: native.canUseTool }
+        : { permissionMode: "dontAsk", permissionPrompts: "none" }),
       includePartialMessages: true,
       // Flags with no SDK option; the exact pin keeps their passthrough deterministic.
       extraArgs: unrestricted
@@ -446,7 +589,17 @@ function startSession(
         signal: AbortSignal;
       }) {
         spawned = true;
-        const process_ = spawn(spawnOptions.command, spawnOptions.args, {
+        const [command, args] = native?.launch
+          ? [
+              native.launch.command,
+              [
+                ...native.launch.prefix,
+                spawnOptions.command,
+                ...spawnOptions.args,
+              ],
+            ]
+          : [spawnOptions.command, spawnOptions.args];
+        const process_ = spawn(command, args, {
           cwd: spawnOptions.cwd,
           env: spawnOptions.env,
           shell: false,
@@ -487,7 +640,9 @@ function startSession(
         const stdout = new Transform({
           transform(chunk: Buffer, _encoding, callback) {
             bytes += chunk.length;
-            if (bytes <= 2_000_000) return callback(null, chunk);
+            // A native agent also reports what it reads and writes, images included.
+            if (bytes <= (native ? 50_000_000 : 2_000_000))
+              return callback(null, chunk);
             stop(
               new DriverError(
                 "CLI_OUTPUT_LIMIT",
@@ -549,14 +704,19 @@ const policyViolation = (): never => {
 
 /**
  * Everything that must hold before application content reaches the binary: no
- * built-in tools, commands or memory, and exactly the owned MCP server and tools.
+ * built-in tools (unless sandboxed), commands or memory, and exactly the owned MCP
+ * server and tools.
  */
 async function provenInventory(
   query: AgentQuery,
   bridge: Bridge | undefined,
   signal: AbortSignal,
+  native: boolean,
 ) {
-  if ((await inventory(query, bridge, signal)).length) policyViolation();
+  const unexpected = (await inventory(query, bridge, signal)).filter(
+    (control) => !(native && control === "built-in tools"),
+  );
+  if (unexpected.length) policyViolation();
 }
 
 /** The restricted controls that do not hold for a session, by name. */
@@ -681,6 +841,45 @@ export const claudeRule: CliRule = {
   },
 };
 
+/**
+ * Checked only for sandboxed runs. Without the tools that Claude Code's own sandbox needs,
+ * a version that honours the demand for it must refuse to start. See
+ * docs/provider-runtimes.md for what this does not prove.
+ */
+const claudeSandboxRule: CliRule = {
+  ...claudeRule,
+  name: "Claude Code (sandboxed mode)",
+  async prove({ directory, binary, env, signal }) {
+    const session = startSession(await agentSdk(), {
+      binary,
+      env: { ...env, ...withoutUpdater, PATH: directory },
+      cwd: directory,
+      apiMode: false,
+      native: {
+        sandbox: commandSandbox(directory),
+        canUseTool: async () => ({ behavior: "deny", message: "Declined." }),
+      },
+    });
+    const stop = () => session.stop();
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      const refusal = await session.query.initializationResult().then(
+        () => "",
+        (error: unknown) => String(error),
+      );
+      if (!/sandbox required/i.test(refusal))
+        throw controlFailed(
+          claudeSandboxRule,
+          "it started without the sandbox that was demanded for its commands",
+        );
+    } finally {
+      signal.removeEventListener("abort", stop);
+      session.stop();
+      await session.exited;
+    }
+  },
+};
+
 const modelId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/\[\]-]{0,199}$/);
 const catalogSchema = z
   .array(z.object({ value: modelId, resolvedModel: modelId.optional() }))
@@ -726,10 +925,11 @@ async function claudeCatalog(
   }
 }
 
-/** Agent SDK messages are inspected as they arrive. Native tools, permission requests or a widened inventory stop the run. */
+/** Agent SDK messages are inspected as they arrive. Native tools (unless sandboxed), permission requests or a widened inventory stop the run. */
 export function createClaudeStream(
   context: Pick<ProviderContext, "emitText" | "reportProgress">,
   bridge?: Bridge,
+  native = false,
 ) {
   let proposalUsage: Usage | undefined;
   let initialized = false;
@@ -747,9 +947,17 @@ export function createClaudeStream(
   };
   const expected = bridge
     ? bridge.config.enabled_tools.map((tool) => `mcp__${bridge.name}__${tool}`)
-    : [];
+    : native
+      ? CLAUDE_NATIVE_TOOLS
+      : [];
   const inspectBlock = (block: Message, complete = false) => {
     if (!["tool_use", "server_tool_use"].includes(String(block.type))) return;
+    if (
+      native &&
+      block.type === "tool_use" &&
+      CLAUDE_NATIVE_TOOLS.includes(String(block.name))
+    )
+      return;
     if (
       !bridge ||
       block.type !== "tool_use" ||
@@ -769,6 +977,7 @@ export function createClaudeStream(
     accept(input: unknown) {
       const event = object(input);
       if (event.type === "control_request") policyViolation();
+      if (native) context.reportProgress();
       if (event.type === "system" && event.subtype === "init") {
         if (
           initialized ||
@@ -797,7 +1006,10 @@ export function createClaudeStream(
         const part = object(event.event);
         if (part.type === "message_start") partialMessage = false;
         if (part.type === "content_block_start") {
-          inspectBlock(object(part.content_block));
+          const block = object(part.content_block);
+          inspectBlock(block);
+          // A native agent writes between its actions; keep those passages apart.
+          if (native && block.type === "text" && text) context.emitText("\n\n");
           context.reportProgress();
         }
         if (part.type === "content_block_delta") {
@@ -837,14 +1049,14 @@ export function createClaudeStream(
             const block = object(value);
             inspectBlock(block, true);
             if (block.type === "text" && typeof block.text === "string") {
-              text += block.text;
+              text += (native && text ? "\n\n" : "") + block.text;
               if (!partialMessage) context.emitText(block.text);
             }
           }
       }
       // Only reached before a proposal interrupt: a tool result here is an MCP
       // answer the model could continue from.
-      if (event.type === "user") {
+      if (event.type === "user" && !native) {
         const message = object(event.message);
         if (
           Array.isArray(message.content) &&
@@ -864,7 +1076,8 @@ export function createClaudeStream(
           "INCOMPLETE_STREAM",
           "The CLI exited without a completed result.",
         );
-      return claudeResult(finalResult);
+      const result = claudeResult(finalResult);
+      return native ? { ...result, text } : result;
     },
   };
 }

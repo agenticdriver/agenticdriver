@@ -20,7 +20,7 @@ Use `stream()` to receive `approval.requested` and `approval.resolved` events.
 Applications retain control of presentation, the human's decision and canonical
 state. In restricted mode, native CLI agents' internal tool policies are
 separate; this extension gates registered tools executed by the SDK's application
-tool loop. In [sandboxed](native-tools.md#sandboxed-mode-codex-unreleased) and
+tool loop. In [sandboxed](native-tools.md#sandboxed-mode-unreleased) and
 [on-device](native-tools.md#on-device-mode-codex-unreleased) mode, the native agent's own permission requests arrive as approvals with the reserved
 names `native_command`, `native_file_change` and `native_permission`. A denied
 native request is declined and the run continues.
