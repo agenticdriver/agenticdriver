@@ -51,7 +51,7 @@ could reach nothing outside. Evidence and what is not proven:
 - **For 09:** advertise `capabilities.sandboxed`, launch through `openSandbox` when
   `request.sandbox` is set, and supply the vendor's own host list (probe it first). Test it
   with a real command before shipping.
-- **Pending:** a token refresh through the proxy has been seen for Claude (17), not for Codex.
+- **Pending:** a token refresh through the proxy has been seen for both (17).
   API-key profiles are not offered, and CI does not install bubblewrap, so sandbox tests skip
   there.
 
@@ -403,7 +403,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 14 Sandboxed mode (replaces workspace mode) — [slice](slices/14-sandboxed-mode.md) (Codex only; sandbox, proxy, returned files, protocol and clients landed; real check passed: [findings](../../docs/validation/provider-harness-14-2026-12-22.md); token refresh through the proxy not seen)
 - [x] 15 On-device mode — [slice](slices/15-device-mode.md) (Codex only; config, grant, relay, protocol, clients and panel label landed; real check passed: [findings](../../docs/validation/provider-harness-15-2026-12-22.md); running without asking not exercised for real)
 - [x] 16 Setup profiles: shared skills and rules — [slice](slices/16-setup-profiles.md) (hashstack's format 1, both vendors, protocol, clients and panel landed; Codex no longer sees the account's own skills; real check passed, and a logo skill gave no reliable gain: [findings](../../docs/validation/provider-harness-16-2026-12-22.md); two different accounts not exercised)
-- [x] 17 One sandbox for every agent — [slice](slices/17-one-sandbox.md) (commands in a second sandbox, sign-in covered while the agent works; real checks passed on the oldest and newest supported versions: [findings](../../docs/validation/provider-harness-17-2026-12-22.md); Codex renewing its sign-in not exercised)
+- [x] 17 One sandbox for every agent — [slice](slices/17-one-sandbox.md) (commands in a second sandbox, sign-in covered while the agent works; real checks passed on the oldest and newest supported versions: [findings](../../docs/validation/provider-harness-17-2026-12-22.md); a Codex access that runs out by itself not seen)
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
 
 ## Slice graph

@@ -58,8 +58,16 @@ What this showed on the way:
 - With the cover showing the renewed file's time, it read the file again and stopped a second
   time. With the earlier time it went on.
 
-**Codex was not renewed.** Its source at 0.179.0 renews while it loads its configuration, before
-it answers the first request, and reads the file before it contacts the sign-in service.
+**Codex 0.179.0** was asked to renew with its own request, `account/read` with
+`refreshToken: true`, in the SDK's sandbox (pack `f0bd2c5b…`):
+
+- With the file covered it did not contact the sign-in service, stayed signed in and left the
+  file unchanged.
+- With the file uncovered it contacted the service and saved the renewed sign-in.
+- Outside, `codex login status` and a new `codex exec` with `gpt-6-luna` worked afterwards.
+
+By its source, it does the same by itself while it loads its configuration, before it answers
+the first request.
 
 ## Unchanged modes
 
@@ -70,7 +78,7 @@ it answers the first request, and reads the file before it contacts the sign-in 
 
 ## Not proven
 
-- Codex renewing its sign-in in the sandbox.
+- Codex access that runs out by itself, at the start of a run or during one.
 - A Claude Code run in which the access runs out twice, over eight hours apart.
 - Any other agent. An early prototype ran OpenCode's commands this way; the adapter is slice 09.
 - CI does not install bubblewrap, so the sandbox tests skip there. They ran on a Fedora 44

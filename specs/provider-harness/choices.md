@@ -615,7 +615,7 @@ use of Claude Code's own sandbox, its version check and `socat`.
   as soon as it finds the cover, before it contacts the sign-in service, so waiting for that
   connection does not work.
 - **Codex is not continued.** It renews while it starts, and its access lasts for days. The
-  failure is safe; the path could not be exercised.
+  failure is safe: covered, it does not contact the sign-in service.
 - **A committed Go binary for the stand-in**, because it must start in an empty sandbox. CI
   rebuilds it and compares.
 - **Shells in a vendor's package are covered wherever they are.** Codex 0.157.0 and 0.179.0
