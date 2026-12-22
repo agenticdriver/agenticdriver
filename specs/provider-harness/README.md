@@ -12,7 +12,14 @@ Usage monitoring is out of scope: Usagestat owns it.
 
 ## Next Agent Prompt
 
-Status (2026-12-21): **06 has landed on this branch**: Claude runs through the
+Status (2026-12-22): **12 has landed on `feat/runtimes-accounts-modes`** (worktree
+`/mnt/shared/Git/agenticdriver-runtimes`, not pushed). Hosts install, check, update and
+roll back their own Codex, Claude Code and Antigravity copies, and version checks replace
+the exact Codex and Claude pins. Real update, rollback and restricted runs passed on
+Prometheus: `docs/validation/provider-harness-12-2026-12-22.md`. The live Antigravity
+adapter still accepts only 1.5.1, so its managed copy is unused until 08 cuts over.
+
+Earlier (2026-12-21): **06 has landed on this branch**: Claude runs through the
 Claude Agent SDK and `claude -p` is deleted. Its subscription gate passed on
 Prometheus; API-key billing is pending. 03 and 04 have landed (04's fresh device
 sign-in is pending a person). Slice 02's probe answered yes through the owned
@@ -239,7 +246,7 @@ Findings are in `docs/validation/provider-harness-04-2026-12-21.md`.
 - To finish it: see slice 06's pending API-key step (the probe was folded into
   06's owner and deleted).
 
-Pick up at **12** (managed CLIs), then **05**, **13**, **14**, **15**; **07** and **09**
+Pick up at **05**, then **13**, **14**, **15**; **07** and **09**
 now follow 14. **08** continues only with the user: the account
 model decision, then the fresh login and the real qualification (list above).
 Finish 04's pending fresh sign-in and 06's API-key run with the user when they are
@@ -270,7 +277,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [ ] 08 Generic ACP adapter and Antigravity cutover (deletes old Antigravity adapter) — [slice](slices/08-acp-adapter-antigravity-cutover.md) (**partial**: ACP client, registry, Antigravity policy and sign-in handlers built and seam-tested, not live; account-free `initialize` check: [findings](../../docs/validation/provider-harness-08-2026-12-21.md). Needs the user: account model, fresh-profile login, settings enforcement, real qualification, then the cutover.)
 - [ ] 09 ACP workspace mode — [slice](slices/09-acp-workspace.md)
 - [ ] 10 ACP registry entries: Grok Build, Copilot, OpenCode — [slice](slices/10-acp-registry-entries.md)
-- [ ] 12 Managed CLIs that stay up to date — [slice](slices/12-managed-runtimes-updates.md)
+- [x] 12 Managed CLIs that stay up to date — [slice](slices/12-managed-runtimes-updates.md) (installer, checks, updates, rollback, clients and panel landed; real check passed: [findings](../../docs/validation/provider-harness-12-2026-12-22.md); repair and the day-long wait are seam-tested only; Antigravity's copy waits for 08)
 - [ ] 13 Several accounts per provider, one-click switching — [slice](slices/13-accounts-and-switching.md)
 - [ ] 14 Sandboxed mode (replaces workspace mode) — [slice](slices/14-sandboxed-mode.md)
 - [ ] 15 On-device mode — [slice](slices/15-device-mode.md)

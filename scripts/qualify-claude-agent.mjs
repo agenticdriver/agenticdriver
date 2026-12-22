@@ -1,11 +1,12 @@
-// Qualify the Claude Agent SDK owner (spec slice 06) through a real host and account:
+// Qualify a native CLI's restricted mode (written for spec slice 06, reused for Codex and
+// Claude in slice 12) through a real host and account:
 // a literature question, an application-tool proposal approved and denied, portable
 // continuation, and cancellation with a native process survey. Run beside an installed
 // @agenticdriver/sdk pack and the @anthropic-ai/claude-agent-sdk@0.3.282 peer.
 //
 //   node qualify-claude-agent.mjs --url http://127.0.0.1:PORT/ --token-file PATH \
 //     --provider ID --tools-provider ID --model MODEL --binary ABS_PATH --receipt PATH \
-//     [--cases literature,continuation,approve,deny,cancel,cancel-tools]
+//     [--cancel-on EVENT] [--cases literature,continuation,approve,deny,cancel,cancel-tools]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { open, readFile } from "node:fs/promises";
@@ -23,6 +24,8 @@ const { values } = parseArgs({
     model: { type: "string" },
     binary: { type: "string" },
     receipt: { type: "string" },
+    // Codex sends its text only when the turn is over; cancel it on "run.progress".
+    "cancel-on": { type: "string", default: "text.delta" },
     cases: {
       type: "string",
       default: "literature,continuation,approve,deny,cancel",
@@ -241,7 +244,7 @@ try {
         metadata: { validation: "provider-harness-06", step: name },
       },
       async (event, rec) => {
-        if (event.type === "text.delta" && !during) {
+        if (event.type === values["cancel-on"] && !during) {
           during = {
             cli: nativeProcesses().length,
             helper: helperProcesses().length,
