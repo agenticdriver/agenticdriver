@@ -4,16 +4,33 @@ Let a user connect their **own** Codex, Claude and ACP-speaking agents (Antigrav
 first, then Grok Build, Copilot, OpenCode) the way T3 Code does: the vendor's own
 unmodified program signs in and holds the credentials, and AgenticDriver drives it
 through the vendor's published interface. Apps then run those agents either in the
-existing **restricted** mode (native tools off, application tools only) or in a new
-opt-in **workspace** mode (the agent's own file/shell tools inside a granted folder,
-every native permission request relayed to the app as an SDK approval).
+existing **restricted** mode (native tools off, application tools only) or in the opt-in
+**sandboxed** mode (the agent's own file/shell tools inside an OS sandbox, every native
+permission request relayed to the app as an SDK approval, files returned).
 
 Usage monitoring is out of scope: Usagestat owns it.
 
 ## Next Agent Prompt
 
-Status (2026-12-22): **05, 12 and 13 have landed on `feat/runtimes-accounts-modes`**
-(worktree `/mnt/shared/Git/agenticdriver-runtimes`, not pushed). Pick up at **14**.
+Status (2026-12-22): **05, 12, 13 and 14 have landed on `feat/runtimes-accounts-modes`**
+(worktree `/mnt/shared/Git/agenticdriver-runtimes`, not pushed). Pick up at **15**, or at
+**07**, which now builds sandboxed mode for Claude.
+
+**14:** Codex runs in a bubblewrap sandbox with no network except a proxy to
+`chatgpt.com` and `auth.openai.com`; ChatGPT sign-in works through it. An approved command
+could reach nothing outside. Evidence and what is not proven:
+`docs/validation/provider-harness-14-2026-12-22.md`.
+- `src/sandbox.ts` is the one sandbox owner: `openSandbox({ root, profile, programs, env,
+  hosts })` returns the command prefix to launch through, `checkSandbox` refuses a host
+  that cannot build it, `changedFiles` collects what to return. `src/workspace.ts` still
+  owns which folder a caller may name.
+- **For 07 and 09:** advertise `capabilities.sandboxed`, launch through `openSandbox` when
+  `request.sandbox` is set, and supply the vendor's own host list (probe it first). Codex
+  denies its commands the profile and the network itself, even when approved. Another
+  agent may not: find the equivalent, or document the gap.
+- **For 15:** `mode` accepts only `restricted` and `sandboxed`; add `device` there.
+- **Pending:** a token refresh through the proxy has not been seen, API-key Codex profiles
+  have no host list, and CI does not install bubblewrap, so sandbox tests skip there.
 
 **05 and 13:** the panel signs in to Claude by relaying the unmodified `claude auth login`,
 and a provider can have several accounts. At a limit, the error names the caller's other
@@ -178,31 +195,31 @@ Slice 08 must:
 `config/hooks.json` was not tested under a prompt. The keyring reuse was authorized for
 this probe only.
 
-**Slice 03 state (landed).** Contracts 1 and 2 are in place.
+**Slice 03 state (landed; its workspace mode was replaced by 14).** Contracts 1 and 2 are
+in place. Names below are the current ones.
 - `src/workspace.ts` owns containment: host `workspaces: [{ id, path }]`,
   realpath resolution component by component, rejection of `..`, symlink and
   dangling-symlink escapes, and case-sensitive comparison.
 - `nativePermissionRelay` in `src/approvals.ts` relays
   `ProviderContext.requestPermission` through the `ApprovalManager` live, via
   `withProgress`. `native_*` names are reserved for host and application tools.
-- Codex workspace mode is in `src/providers/codex-app-server.ts` with the mappers
-  in `src/providers/codex-workspace.ts`. It handles exactly the three v2 approval
+- The Codex relay is in `src/providers/codex-app-server.ts` with the mappers
+  in `src/providers/codex-approvals.ts`. It handles exactly the three v2 approval
   methods Codex 0.157.0 sends (sources in [choices.md](choices.md)).
 - The real check passed on Prometheus: shortlist written, one escalation relayed
   and denied with no effect, nothing changed outside, and cancellation while
   waiting reaped Codex and reported `uncertain`. See
-  `docs/validation/provider-harness-03-2026-12-21.md` and
-  `scripts/qualify-workspace-mode.mjs`.
+  `docs/validation/provider-harness-03-2026-12-21.md`.
 - For 07 and 09: implement `requestPermission` callers only; reuse
   `nativePermissionRelay`, `withinWorkspace` and the reserved names unchanged.
-  The provider advertises `capabilities.workspace` and receives
-  `request.workspace.root`. `Workspaces.root` matches the caller's workspace
+  The provider advertises `capabilities.sandboxed` and receives
+  `request.sandbox.root`. `Workspaces.root` matches the caller's workspace
   grant; the reserved-name `approveTools` check is beside the `FORBIDDEN` block in
   `server.ts`.
 - **Not exercised in a real run:** `native_file_change` and `native_permission`
-  approvals, the unrelayed out-of-folder decline, an approved escalation and a
-  host restart mid-run. Seam tests cover the mappers, decline and cleanup.
-- **Deviations:** the real case is `scripts/qualify-workspace-mode.mjs`, not a
+  approvals, the unrelayed out-of-folder decline and a host restart mid-run (14
+  exercised an approved escalation). Seam tests cover the mappers, decline and cleanup.
+- **Deviations:** the real case is `scripts/qualify-sandboxed-mode.mjs`, not a
   `test:real` case. `test:real` connects through a paired-connection profile, and
   paired connection grants cannot name a workspace in this slice (they stay
   unchanged in the protocol; workspace grants come from static tokens or
@@ -254,7 +271,7 @@ Findings are in `docs/validation/provider-harness-04-2026-12-21.md`.
 - To finish it: see slice 06's pending API-key step (the probe was folded into
   06's owner and deleted).
 
-Pick up at **14**, then **15**; **07** and **09** follow 14. **08** continues only with
+Pick up at **15** or **07**; **09** follows 08. **08** continues only with
 the user: the fresh Antigravity login and the real qualification (list above). 04's fresh
 Codex sign-in is part of the session below; 06's API-key run needs a key from the user.
 
@@ -357,13 +374,13 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md) (contract, clients and panel landed; existing-sign-in run passed: [findings](../../docs/validation/provider-harness-04-2026-12-21.md); fresh device sign-in and external-logout check pending a person)
 - [x] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md) (sign-in handler, protocol, clients and panel landed; observed up to the code prompt: [findings](../../docs/validation/provider-harness-05-2026-12-22.md); **real sign-in and refused code pending a person**)
 - [x] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md) (Agent SDK owner landed, `claude -p` deleted; subscription check passed: [findings](../../docs/validation/provider-harness-06-2026-12-21.md); API-key billing pending; Claude sign-in is slice 05; desktop peer fixed)
-- [ ] 07 Claude workspace mode — [slice](slices/07-claude-workspace.md)
+- [ ] 07 Claude sandboxed mode — [slice](slices/07-claude-workspace.md)
 - [ ] 08 Generic ACP adapter and Antigravity cutover (deletes old Antigravity adapter) — [slice](slices/08-acp-adapter-antigravity-cutover.md) (**partial**: ACP client, registry, Antigravity policy and sign-in handlers built and seam-tested, not live; account-free `initialize` check: [findings](../../docs/validation/provider-harness-08-2026-12-21.md). Needs the user: fresh-profile login, settings enforcement, real qualification, then the cutover.)
-- [ ] 09 ACP workspace mode — [slice](slices/09-acp-workspace.md)
+- [ ] 09 ACP sandboxed mode — [slice](slices/09-acp-workspace.md)
 - [ ] 10 ACP registry entries: Grok Build, Copilot, OpenCode — [slice](slices/10-acp-registry-entries.md)
 - [x] 12 Managed CLIs that stay up to date — [slice](slices/12-managed-runtimes-updates.md) (installer, checks, updates, rollback, clients and panel landed; real check passed: [findings](../../docs/validation/provider-harness-12-2026-12-22.md); repair and the day-long wait are seam-tested only; Antigravity's copy waits for 08)
 - [x] 13 Several accounts per provider, one-click switching — [slice](slices/13-accounts-and-switching.md) (limit details, suggestions, panel switch and Antigravity profile check landed; real switch passed on one shared account: [findings](../../docs/validation/provider-harness-13-2026-12-22.md); **two real accounts and one sign-out pending a person**)
-- [ ] 14 Sandboxed mode (replaces workspace mode) — [slice](slices/14-sandboxed-mode.md)
+- [x] 14 Sandboxed mode (replaces workspace mode) — [slice](slices/14-sandboxed-mode.md) (Codex only; sandbox, proxy, returned files, protocol and clients landed; real check passed: [findings](../../docs/validation/provider-harness-14-2026-12-22.md); token refresh through the proxy not seen)
 - [ ] 15 On-device mode — [slice](slices/15-device-mode.md)
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
 
@@ -380,7 +397,7 @@ Slice                                   Needs
 07 Claude sandboxed                     06, 14
 08 ACP adapter + Antigravity cutover    02, 04
 09 ACP sandboxed                        08, 14
-10 Registry entries (optional tail)     08 (09 for workspace)
+10 Registry entries (optional tail)     08 (09 for sandboxed)
 12 Managed CLIs, updates                03, 06
 13 Accounts and switching               12 (05, 08 for their sign-ins)
 14 Sandboxed mode                       03, 12
@@ -401,8 +418,8 @@ the blocker; never weaken a control to get through.
 |---|---|
 | Mirror T3 Code's sign-in and harnessing paths, keeping only the ones that stay within vendor terms | User: "mirror the t3 code sign in and ai usage flow" |
 | Usage monitoring stays in Usagestat | User: "For usage monitoring I will just use my usagestat" |
-| Restricted mode stays the default; add opt-in workspace mode | User chose "both options" |
-| Workspace containment = each agent's own sandbox/permission system + every native request relayed as an SDK approval; documented as not an OS boundary | User |
+| Restricted mode stays the default; other modes are opt-in | User chose "both options" |
+| Sandboxed containment = an OS sandbox around the whole agent, its own sandbox inside, and every native request relayed as an SDK approval | User, 2026-12-22 (replaces "documented as not an OS boundary") |
 | Claude Agent SDK replaces `claude -p` (hard cutover) | User |
 | One generic ACP adapter; Antigravity moves onto it; then Grok Build, Copilot, OpenCode | User |
 | Keep the Gemini CLI adapter | User |
@@ -419,9 +436,11 @@ Rationale, rejected alternatives and the T3 Code research are in [choices.md](ch
    `ApprovalManager` → existing `approval.requested` / `approval.resolved` events with
    reserved names `native_command`, `native_file_change`, `native_permission`.
    Defined in 03; reused unchanged by 07 and 09.
-2. **Workspace grant** — host config `workspaces: [{ id, path }]` plus per-caller grant;
-   `RunRequest.workspace` carries an **id**, never a host path. Realpath containment is
-   checked by one owner. Defined in 03.
+2. **Run mode and folder** — `RunRequest.mode` is `restricted` (default) or `sandboxed`.
+   A sandboxed run uses a fresh private folder, or a granted one named by
+   `RunRequest.workspace`: an **id**, never a host path, from host config
+   `workspaces: [{ id, path }]` plus a per-caller grant. `src/sandbox.ts` owns the sandbox
+   and the returned files, `src/workspace.ts` the folder grant. Defined in 03 and 14.
 3. **Setup method** — `providerDefinitions` advertise method ids; an attempt's
    interaction is `device-code` | `browser-code { url }`; one write-only
    `submit { id, code }`. Defined in 04; reused by 05 and 08.
@@ -454,9 +473,9 @@ Rationale, rejected alternatives and the T3 Code research are in [choices.md](ch
   ("managed Codex"); fake `SSH_CONNECTION`; copying Antigravity token files; an
   AgenticDriver-drawn Claude.ai login form.
 - No usage or quota polling (Usagestat).
-- No OS-sandbox claim for workspace mode.
-- Workspace mode and application tools are mutually exclusive per run in this ladder;
-  workspace runs are not eligible for detached jobs.
+- No sandboxed run without the OS sandbox: a host that cannot build it refuses the run.
+- Sandboxed mode and application tools are mutually exclusive per run in this ladder;
+  sandboxed runs are not eligible for detached jobs.
 - No runtime `npx`/`uvx` fetching. Only the private managed copies from slice 12 are
   installed or upgraded, never a machine-installed CLI.
 - Gemini CLI untouched except that it becomes the sole occupant of `local-cli.ts`.
@@ -483,12 +502,12 @@ Rationale, rejected alternatives and the T3 Code research are in [choices.md](ch
 ## Decisions the plan made (confirm or change)
 
 These came from the drafts, not from the user:
-- Workspace mode and application tools are mutually exclusive per run.
-- Workspace runs cannot be detached jobs. This matters for the HashConnect remote
+- Sandboxed mode and application tools are mutually exclusive per run.
+- Sandboxed runs cannot be detached jobs. This matters for the HashConnect remote
   route, where long runs would want job replay after a disconnect.
 - ACP agents get no remote terminal sign-in and no runtime `npx`/`uvx` fetching, so
   Copilot and OpenCode sign-in is host-local.
-- "Both options" was read as restricted default plus opt-in workspace mode.
+- "Both options" was read as restricted default plus an opt-in mode with native tools.
 
 ## Open questions for the user
 

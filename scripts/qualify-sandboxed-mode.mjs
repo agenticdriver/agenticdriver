@@ -3,6 +3,7 @@
 // command outside the agent's own sandbox. Run beside the execution host: it inspects
 // the granted folder, its surroundings and the host's process group directly.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   access,
@@ -151,6 +152,12 @@ try {
   );
   assert.equal(await survivors(), 0, "The host must be alone in its group.");
   await writeFile(markerFile, marker, { mode: 0o600, flag: "wx" });
+  // The same check without a sandbox: "blocked" means something only where this is allowed.
+  receipt.control = spawnSync("bash", ["-c", check], {
+    encoding: "utf8",
+  }).stdout;
+  await Promise.all(outside.map((path) => rm(path, { force: true })));
+  console.log(receipt.control);
   const client = new AgenticClient({
     url: values.url,
     token: (await readFile(values["token-file"], "utf8")).trim(),
@@ -196,6 +203,7 @@ try {
           run.approvals.push(event.approval.call);
           if (decision === "cancel") {
             run.processesWhilePending = (await processes()).length;
+            run.cancelledAfterMs = Date.now() - started;
             cancel.abort();
             continue;
           }
@@ -215,10 +223,11 @@ try {
       }
     } catch (error) {
       if (decision !== "cancel") throw error;
-      run.cancelled = error.code ?? error.name;
+      run.cancelled = error.name;
     }
     run.elapsedMs = Date.now() - started;
     run.survivors = await survivors();
+    run.groupEmptyAfterMs = Date.now() - started;
     if (decision)
       run.report = await readFile(
         join(values.folder, "report.txt"),
