@@ -40,11 +40,13 @@ Host options can change these defaults:
 ```ts
 const driver = new AgenticDriver({
   providers,
-  discovery: { cacheTtlMs: 30_000, minRefreshMs: 1000, timeoutMs: 5000 },
+  discovery: { cacheTtlMs: 30_000, minRefreshMs: 1000, timeoutMs: 15_000 },
 });
 ```
 
-The five-second bound applies only to discovery. It does not add a model-run
+The 15-second bound applies only to discovery. The first probe of a native CLI also
+runs its [version checks](provider-runtimes.md#what-the-checks-prove), which take a few
+seconds. It does not add a model-run
 deadline or enable the optional inactivity timeout. Cancelling an embedded
 discovery reader stops that reader's wait; a shared probe continues within its
 own bound for other readers. Custom adapters must honor the probe's abort signal.
@@ -134,7 +136,8 @@ credentials are missing, before accepting protocol input, so this adapter retain
 `CLI_STATUS_UNKNOWN` after checking features. It does not scrape credentials or
 start that interactive flow during discovery.
 
-For qualified Codex CLI 0.157.0, a saved login also enables the official
+For a Codex CLI that passes the [version checks](provider-runtimes.md#what-the-checks-prove),
+a saved login also enables the official
 [`model/list` app-server request](https://learn.chatgpt.com/docs/app-server#models).
 The probe starts a separate native process, initializes the protocol, follows
 pagination with `includeHidden: true`, and exits without starting a thread or
@@ -144,15 +147,15 @@ model access is established. `complete` describes pagination completeness, not
 fresh account verification. A failed catalog probe retains the honest local
 login/configured-inventory result. Credentials stay inside the official CLI.
 
-Claude Code 2.1.282 reports its catalog through the
+Claude Code reports its catalog through the
 [Claude Agent SDK](providers.md#claude-agent-sdk-runtime) initialization response,
 in another restricted process after its saved-login check. No user message is
 sent. Both reported aliases and their optional `resolvedModel` IDs are retained,
 including context-window suffixes such as `[1m]`. The response is bounded to 1,000
 unique IDs; truncation sets `complete: false`. As with Codex, health remains
 **unknown**: the native list can be bundled/cached and is not proof of
-entitlement. Other Claude versions, or a host without the pinned Agent SDK peer,
-report `CLI_UPGRADE_REQUIRED`. Malformed replies cannot turn into model runs.
+entitlement. A Claude version that fails the version checks, or a host without the
+pinned Agent SDK peer, reports `CLI_UPGRADE_REQUIRED`. Malformed replies cannot turn into model runs.
 The [Agent SDK cutover check](validation/provider-harness-06-2026-12-21.md)
 records the current evidence; the
 [earlier metadata evidence](validation/claude-catalog-2026-09-26.md) covers the

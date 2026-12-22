@@ -1,8 +1,8 @@
 # Dedicated Linux account containers
 
 Use one execution host and Compose project per native account when accounts must
-not share a filesystem or process namespace. This opt-in recipe supports the
-qualified Linux x64 Codex 0.157.0 and Claude Code 2.1.282 runtimes. It does not move
+not share a filesystem or process namespace. This opt-in recipe installs
+Linux x64 Codex 0.157.0 and Claude Code 2.1.282 in the images. It does not move
 an existing desktop sign-in or require application authentication changes.
 
 The host runs as UID/GID 1000, with a read-only root filesystem, all capabilities

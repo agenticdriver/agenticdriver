@@ -86,9 +86,11 @@ below the first qualified one (Codex 0.157.0, Claude Code 2.1.282, Antigravity
   local port, so the request goes nowhere; Codex's own trace records what it would
   have sent. The tools in that request may only be the documented utilities (the
   JavaScript cell and its `wait`, the clock, and asynchronous messages to the user).
-  With application tools on, exactly the owned tool is added. A control pass with an
+  Codex's MCP inventory must be empty, or with application tools on hold exactly the
+  owned server and tool; that pass uses one model. A control pass with an
   environment must show the shell and patch tools, which proves that the check can
-  see them.
+  see them. Reading the trace needs Node 22.15 or newer; on older releases the check
+  fails and names the reason.
 - **Claude Code.** Starts the pinned Agent SDK against the binary and requires the
   inventory every run requires: no built-in tools, commands or memory files, and no MCP
   server but the owned one. A control pass with a built-in tool, a memory file and
@@ -104,6 +106,9 @@ every run stay in place and still fail closed.
 - that the account can sign in, has allowance, or may use a model;
 - the tools of a model that only the signed-in account's catalog lists: Codex decides
   part of the inventory from per-model data, and only bundled models are checked;
+- tools that Codex offers only inside the JavaScript cell. They are not in the request;
+  the settings that remove them are proven by their effect on the listed tools and on
+  the MCP inventory;
 - account or organization policy that arrives after sign-in;
 - the format of streamed answers and usage, and that a tool proposal, denial or
   cancellation behaves as expected. Every run's parser fails closed on these;

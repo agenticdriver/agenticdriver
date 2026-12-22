@@ -1,8 +1,9 @@
 # Native application tools
 
-Development source supports qualified opt-in application tools with **Codex CLI
-0.157.0 on Linux x64**. An unreleased **Claude Code 2.1.282 Linux x64**
-implementation, driven through the Claude Agent SDK, uses the same contract. It
+Development source supports opt-in application tools with **Codex CLI** on Linux
+x64. An unreleased **Claude Code** Linux x64 implementation, driven through the
+Claude Agent SDK, uses the same contract. Both accept the versions that pass the
+[version checks](provider-runtimes.md#what-the-checks-prove). It
 passed a real proposal run on a Claude Max subscription, approved and denied
 ([Agent SDK cutover check](validation/provider-harness-06-2026-12-21.md)). Its
 API-key mode has not run on the Agent SDK yet; the replaced `claude -p` owner
@@ -14,7 +15,7 @@ import { codex } from "@agenticdriver/sdk/providers";
 
 const provider = codex({
   id: "my-codex",
-  binary: "/opt/agenticdriver/codex-0.157.0/bin/codex",
+  binary: "/opt/agenticdriver/codex/bin/codex",
   accountDirectory: "/private/selected-codex-account",
   applicationTools: "mcp",
   reasoningEffort: "medium",
@@ -105,7 +106,7 @@ Restricted mode stays the default. Workspace mode is a separate opt-in in which
 the native agent uses its **own** file and shell tools inside one folder the host
 has granted, and every permission request the agent raises reaches the
 application as an ordinary [approval](approvals.md). It is development source
-for **Codex CLI 0.157.0 on Linux x64** only; the provider advertises
+for **Codex CLI on Linux x64** only; the provider advertises
 `capabilities.workspace`.
 
 The host names folders; callers name only an id:
@@ -162,7 +163,7 @@ directory and the only writable root. `/tmp`, `$TMPDIR` and network access are
 excluded. Approval requests go to the user reviewer (`on-request`), never to
 Codex's automatic reviewer.
 
-Codex 0.157.0 raises three approval requests. Each becomes one approval with a
+Codex raises three approval requests, the same in 0.157.0 and 0.179.0. Each becomes one approval with a
 reserved name:
 
 | Codex request                           | Approval name        | Arguments shown to the reviewer                                |

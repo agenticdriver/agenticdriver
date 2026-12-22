@@ -5,8 +5,8 @@ import type { Json, ToolCall } from "../types.js";
 import { withinWorkspace } from "../workspace.js";
 
 /**
- * The approval requests Codex 0.157.0 sends on the v2 `turn/start` path
- * (`rust-v0.157.0`, `codex-rs/app-server/src/bespoke_event_handling.rs`). Every
+ * The approval requests Codex 0.157.0 and 0.179.0 send on the v2 `turn/start` path
+ * (tags `rust-v0.157.0`, `codex-rs/app-server/src/bespoke_event_handling.rs`). Every
  * other server request, including the legacy `execCommandApproval` and
  * `applyPatchApproval`, is refused by the adapter.
  */

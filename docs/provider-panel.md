@@ -92,7 +92,7 @@ cannot replace a newer successful view. **Disconnect saved host** is offered onl
 when the application supplies that permission. Initial backend failures also offer
 a retry instead of showing a connection wizard before permissions are known.
 
-Provider-native installation, token exchange, storage and refresh remain with the official runtime on the provider machine. Qualified hosts can guide [Codex device sign-in](provider-sign-in.md) from the component. Extension settings remain host-operator owned. This release does not install native binaries or expose arbitrary process arguments/environment variables. Codex device sign-in opens the official provider page in the user's browser. Supported settings match the SDK's qualified runtime adapters.
+Provider-native installation, token exchange, storage and refresh remain with the official runtime on the provider machine. Qualified hosts can guide [Codex device sign-in](provider-sign-in.md) from the component. Extension settings remain host-operator owned. Hosts that offer [managed runtimes](provider-runtimes.md) show the current and latest version, the last check, **Update now**, **Roll back** and the automatic-updates switch for each vendor CLI. The panel does not expose arbitrary process arguments/environment variables. Codex device sign-in opens the official provider page in the user's browser. Supported settings match the SDK's qualified runtime adapters.
 
 ## Add a provider connection
 

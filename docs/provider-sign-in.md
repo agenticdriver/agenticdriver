@@ -14,10 +14,10 @@ hosts.
 ## Connect an account
 
 1. Select the intended host, then **Add provider → Codex → Sign in with ChatGPT**.
-2. Name the connection. In **Advanced settings**, select the qualified Codex
-   **0.157.0** executable if the host's `codex` command is a different version.
-   Hosts advertising managed runtimes also offer **Install Codex 0.157.0**, then
-   **Use for this connection**, without a terminal installation.
+2. Name the connection. In **Advanced settings**, select another Codex
+   executable if the host's `codex` command is not the one to use. Hosts advertising
+   managed runtimes also offer **Install Codex**, then **Use for this connection**,
+   without a terminal installation.
    The host currently needs Linux x64 and a persistent `usage.hostId` in its
    configuration. CLI bootstrap and desktop-created hosts supply that identity.
 3. Choose **Start sign-in**, open the official ChatGPT device page, and enter the

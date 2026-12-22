@@ -4,7 +4,12 @@
 
 - Breaking: provider setup snapshots are `version: 2`. An attempt's `method` is a method ID advertised in `providerDefinitions`; its interaction is `device-code` or `browser-code { url }`, and the new write-only `submit { id, code }` action returns a pasted code. TypeScript, Python, Go, Rust and the shared panel support both. Codex device sign-in is unchanged for users.
 - Codex `clientInfo` reports the installed SDK version. An external `codex login` or `logout` now shows in `status` without a restart.
-- Breaking: Claude Code now runs through the official Claude Agent SDK instead of `claude -p`. Install the optional peer `@anthropic-ai/claude-agent-sdk@0.3.282` (with `--omit=optional`) on hosts that run Claude; without it Claude reports `CLI_UPGRADE_REQUIRED`. Every Claude mode requires the exact Claude Code 2.1.282 binary. Saved Claude connections and their account directories are unchanged.
+- Breaking: Claude Code now runs through the official Claude Agent SDK instead of `claude -p`. Install the optional peer `@anthropic-ai/claude-agent-sdk@0.3.282` (with `--omit=optional`) on hosts that run Claude; without it Claude reports `CLI_UPGRADE_REQUIRED`. Saved Claude connections and their account directories are unchanged.
+
+- Hosts can install, check, update and roll back their own copies of Codex, Claude Code and Antigravity from the vendors' official releases. Automatic updates are on by default, wait one day after a release and for the host to be idle, and can be turned off for each runtime. Machine-installed CLIs are never changed. The managed Antigravity copy is not used by connections yet.
+- Codex 0.157.0 and newer and Claude Code 2.1.282 and newer are accepted when they pass the restricted-mode checks, which send no prompt. They replace the exact version pins. Restricted Codex runs also turn off native tools that newer versions list without an environment; models that had no tool at all now have the documented JavaScript cell with nothing in it.
+- Breaking: provider runtime snapshots are `version: 2`, with `active`, `previous`, `latest`, `checkedAt`, `automaticUpdates` and `attempt`. New actions are `check`, `update`, `rollback` and `configure`. A Codex copy installed by RC.3 keeps working by path but is not adopted.
+- The default discovery bound is 15 seconds, so the first probe can include the version checks.
 
 - Added isolated Linux x64 Antigravity 1.5.1 text execution using existing native sign-in, owned startup proof and native-action denial; host/CLI/setup use `antigravity`.
 

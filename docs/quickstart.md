@@ -43,9 +43,10 @@ platforms. Read [migration notes](migrations.md) when updating a package or host
 ## 2. Connect your provider account
 
 On the execution machine, use a supported native CLI already signed into the
-account you intend to use. The qualified Codex adapter requires CLI 0.157.0;
-Claude Code 2.1.282 is also qualified, driven through the optional
-`@anthropic-ai/claude-agent-sdk@0.3.282` peer. See [provider setup](providers.md) for
+account you intend to use. Codex 0.157.0 or newer and Claude Code
+2.1.282 or newer are accepted when they pass the
+[version checks](provider-runtimes.md#what-the-checks-prove). Claude also needs the
+optional `@anthropic-ai/claude-agent-sdk@0.3.282` peer. See [provider setup](providers.md) for
 other adapters and their actual availability. Keep provider sign-in files on
 this execution machine.
 

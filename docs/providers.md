@@ -84,7 +84,7 @@ explicit API credential. Native authentication must report the API-key method
 before a prompt is submitted. Native sign-in, alternate accounts and ambient API
 keys are never fallback routes. The owned proposal helper receives no API key.
 This mode uses the same [Agent SDK runtime](#claude-agent-sdk-runtime) and
-qualified Claude Code 2.1.282 binary as subscription mode and supports the same
+version checks as subscription mode and supports the same
 explicit `applicationTools: "mcp"` option. Usage remains native `cli-report`;
 CLI cost estimates do not become invoice evidence. The direct `anthropic()` API
 adapter remains a separately selected connection.
@@ -105,14 +105,15 @@ npm install --save-exact --omit=optional @anthropic-ai/claude-agent-sdk@0.3.282
 `--omit=optional` skips the Agent SDK's bundled Claude Code binary, which this
 adapter never runs. Without the peer, or with another version, discovery reports
 `CLI_UPGRADE_REQUIRED` and runs fail with that code before any Agent SDK session
-starts or any prompt is sent (the binary's version and sign-in checks still run). The SDK release is paired with the Claude Code **2.1.282** binary: other
-releases change the native arguments and environment even against the same
-binary, so the pin is exact and moves only after requalification.
+starts or any prompt is sent. Other Agent SDK releases change the native arguments
+and environment even against the same binary, so this pin is exact and moves only
+after requalification.
 
-Every mode requires the configured binary to report exactly
-`2.1.282 (Claude Code)`. A missing binary fails closed; the adapter never falls
-back to a bundled or different binary. Earlier text-only runs accepted any
-version that listed the restricted flags in `--help`; that check is gone.
+The configured binary must be Claude Code 2.1.282 or newer and pass the
+[version checks](provider-runtimes.md#what-the-checks-prove): the pinned Agent SDK
+starts it with every restriction and requires an empty tool, command and memory
+inventory. A missing or refused binary fails closed; the adapter never falls back to
+a bundled or different binary.
 
 The native process gets an explicit environment: the CLI allowlist, the selected
 `accountDirectory` as `CLAUDE_CONFIG_DIR`, and
@@ -146,7 +147,8 @@ remain separate.
 Codex supports a ChatGPT sign-in as well as API-key authentication, and OpenAI
 documents programmatic SDK integrations. The Codex adapter runs the official
 `codex app-server --stdio` protocol and leaves authentication to that CLI.
-Development source requires the qualified CLI 0.157.0 protocol; the published
+Development source accepts CLI 0.157.0 or newer when it passes the
+[version checks](provider-runtimes.md#what-the-checks-prove); the published
 0.1.0 package still contains the older exec adapter.
 [Codex authentication](https://learn.chatgpt.com/docs/auth),
 [Codex app server](https://learn.chatgpt.com/docs/app-server).
@@ -204,8 +206,11 @@ used by `GEMINI_CLI_HOME`; it is not the `.gemini` directory itself.
   a read-only sandbox and no application tools or capability roots. It disables
   agents, goals, hooks, plugins, apps and web search, and explicitly disables
   every inherited MCP server before creating the thread. Ambiguous MCP names
-  fail before the prompt is sent. The native model still advertises sandboxed
-  JavaScript, a clock and an asynchronous question utility; the SDK rejects
+  fail before the prompt is sent. `features.code_mode_only` and
+  `features.code_mode.excluded_tool_namespaces=["functions"]` remove the native tools
+  that newer versions list even without an environment. The native model still
+  advertises a JavaScript cell with no nested tools, its `wait`, a clock and an
+  asynchronous question utility; the SDK rejects
   client-side authority requests. An explicitly configured
   [application-tool bridge](native-tools.md) exposes only selected SDK tools
   through an owned MCP helper; inherited MCP servers stay disabled.

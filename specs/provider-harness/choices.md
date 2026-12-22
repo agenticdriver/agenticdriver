@@ -360,7 +360,8 @@ homes and no account.
 
 **The failing control and the answer.** With our 0.157.0 settings, 0.179.0 advertises
 `apply_patch` to every bundled model. A call has no environment to act on, but the
-inventory was no longer the documented one. Two settings, accepted by both versions,
+inventory was no longer the documented one. (0.157.0 had a smaller form of the same gap:
+with an MCP server configured it listed MCP resource tools to gpt-6-astra.) Two settings, accepted by both versions,
 restore it: `features.code_mode.excluded_tool_namespaces=["functions"]` removes all
 native tools from the JavaScript cell, and `features.code_mode_only=true` removes
 direct native tools. They apply to restricted runs only; workspace mode needs the
@@ -396,6 +397,9 @@ injected history and needs replaced base instructions, so tool runs could not us
   the old version stays.
 - **Every inventory check has a control pass** in which the forbidden tools must
   appear. A renamed field would otherwise look like an empty inventory.
+- **The owned MCP tool is proven through Codex's own MCP inventory**
+  (`mcpServerStatus/list`), because both versions list it only inside the JavaScript
+  cell and never in the request.
 - **One check owner for managed and machine-installed CLIs**, cached by file identity.
 
 ### Smaller choices

@@ -30,7 +30,8 @@ npx --no-install agenticdriver serve
 ```
 
 Use your selected, signed-in native account profile and a supported CLI version.
-The qualified Codex adapter requires 0.157.0. See the [quickstart](quickstart.md)
+Codex 0.157.0 or newer is accepted when it passes the
+[version checks](provider-runtimes.md#what-the-checks-prove). See the [quickstart](quickstart.md)
 for package installation and other language clients. In another terminal,
 inspect the catalog, then select an inexpensive reported model:
 
