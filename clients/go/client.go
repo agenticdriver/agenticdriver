@@ -42,10 +42,12 @@ type Request struct {
 	Session          *SessionHandle              `json:"session,omitempty"`
 	ApplicationTools []ApplicationToolDefinition `json:"applicationTools,omitempty"`
 	Approvals        *ApprovalPolicy             `json:"approvals,omitempty"`
-	// Mode is "restricted" (the default) or "sandboxed", in which the agent uses its own
-	// tools in an OS sandbox on the host.
+	// Mode is "restricted" (the default), "sandboxed", in which the agent uses its own
+	// tools in an OS sandbox on the host, or "device", which gives it full access to that
+	// computer where the host owner has granted this to the token.
 	Mode string `json:"mode,omitempty"`
-	// Workspace is for sandboxed runs only: a host-configured folder id, never a path.
+	// Workspace is a host-configured folder id, never a path. It is optional for sandboxed
+	// runs and required for device runs.
 	Workspace            string            `json:"workspace,omitempty"`
 	Retrieval            *RetrievalRequest `json:"retrieval,omitempty"`
 	Attachments          []ContextInput    `json:"attachments,omitempty"`

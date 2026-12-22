@@ -190,9 +190,9 @@ __all__ += [
 from .models import SessionMode, SessionIdentity, SessionHandle, SessionCreate, SessionInfo, SessionSnapshot, SessionDeleteResult
 __all__ += ['SessionMode', 'SessionIdentity', 'SessionHandle', 'SessionCreate', 'SessionInfo', 'SessionSnapshot', 'SessionDeleteResult']
 
-from .management import ProviderConfiguration, ConfigureProvider, ManagementSnapshot, ProviderDefinition, ProviderConnectionMethod
+from .management import ProviderConfiguration, ConfigureProvider, DeviceGrant, ManagementSnapshot, ProviderDefinition, ProviderConnectionMethod
 from .setup import ProviderSetupConfig, ProviderSetupStart, ProviderSetupList, ProviderSetupOperation, ProviderSetupSubmit, ProviderSetupRequest, ProviderSetupSnapshot, ProviderSetupAttempt, ProviderSetupAccount, ProviderSetupInteraction, ProviderSetupDeviceCode, ProviderSetupBrowserCode, ProviderSetupError
-__all__ += ["ProviderConfiguration", "ConfigureProvider", "ManagementSnapshot", "ProviderDefinition", "ProviderConnectionMethod"]
+__all__ += ["ProviderConfiguration", "ConfigureProvider", "DeviceGrant", "ManagementSnapshot", "ProviderDefinition", "ProviderConnectionMethod"]
 
 from .connections import ConnectionGrant, CreateInvitation, ConnectionInfo, ConnectionInvitation, ConnectionCredentials, ConnectionList, connection_target
 __all__ += ["ConnectionGrant", "CreateInvitation", "ConnectionInfo", "ConnectionInvitation", "ConnectionCredentials", "ConnectionList", "connection_target"]

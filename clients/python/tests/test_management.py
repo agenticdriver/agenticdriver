@@ -16,6 +16,9 @@ class Management(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(state)), fixture)
         for definitions in [None, {}, [{**fixture["providerDefinitions"][0], "methods": []}], [{**fixture["providerDefinitions"][0], "docsUrl": "javascript:alert(1)"}]]:
             with self.assertRaises(DriverError): snapshot({**fixture, "providerDefinitions": definitions})
+        self.assertEqual(state["deviceGrants"][0]["access"], "ask")
+        for access in ["always", None]:
+            with self.assertRaises(DriverError): snapshot({**fixture, "deviceGrants": [{**fixture["deviceGrants"][0], "access": access}]})
 
     def test_mismatched_or_malformed_snapshots_fail(self):
         for value in [{}, {**FIXTURE, "revision": "invalid"}, {**FIXTURE, "providers": [FIXTURE["providers"][0]] * 2}]:

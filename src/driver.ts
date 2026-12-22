@@ -116,8 +116,13 @@ export interface DriverOptions {
   retrieval?: RetrievalService;
   ingestion?: IngestionOptions;
   approvals?: ApprovalOptions;
-  /** Host folders a sandboxed run may name by id. Paths are absolute and host-only. */
+  /** Host folders a sandboxed or device run may name by id. Paths are absolute and host-only. */
   workspaces?: WorkspaceConfig[];
+  /**
+   * Allow `mode: "device"`: agents with the full access of the user running this host.
+   * Each caller also needs its own `deviceAccess` grant.
+   */
+  deviceMode?: { enabled: true };
   applicationTools?: ApplicationToolOptions;
   approve?: (
     call: ToolCall,
@@ -563,24 +568,36 @@ export class AgenticDriver {
       throw new DriverError("INVALID_REQUEST", "Tool names must be unique.");
     this.selectedTools(request);
     this.approvals.validate(request.approvals);
-    if (request.workspace && request.mode !== "sandboxed")
+    const mode = request.mode ?? "restricted";
+    if (request.workspace && mode === "restricted")
       throw new DriverError(
         "INVALID_REQUEST",
-        'A workspace is the folder of a sandboxed run. Set mode: "sandboxed".',
+        'A workspace is the folder of a sandboxed or on-device run. Set mode: "sandboxed".',
       );
-    if (request.mode === "sandboxed") {
-      if (provider.info.capabilities.sandboxed !== true)
+    if (mode !== "restricted") {
+      if (mode === "device" && this.options.deviceMode?.enabled !== true)
+        throw new DriverError(
+          "DEVICE_MODE_DISABLED",
+          "The host owner has not enabled on-device runs.",
+        );
+      if (provider.info.capabilities[mode] !== true)
         throw new DriverError(
           "UNSUPPORTED_CAPABILITY",
-          "This provider adapter does not support sandboxed runs.",
+          `This provider adapter does not support ${mode} runs.`,
         );
       if (request.tools?.length || request.applicationTools)
         throw new DriverError(
-          "SANDBOX_TOOLS_CONFLICT",
-          "A sandboxed run cannot also select tools or application tools.",
+          "NATIVE_TOOLS_CONFLICT",
+          "A sandboxed or on-device run cannot also select tools or application tools.",
         );
-      // Fail closed: every native permission request must reach a decision maker.
-      if (!request.approvals && !this.options.approve)
+      if (mode === "device" && !request.workspace)
+        throw new DriverError(
+          "INVALID_REQUEST",
+          "An on-device run needs a workspace to start in.",
+        );
+      // Fail closed: every native permission request must reach a decision maker. What a
+      // device run needs depends on the caller's grant, checked before execution.
+      if (mode === "sandboxed" && !request.approvals && !this.options.approve)
         throw new DriverError(
           "APPROVAL_REQUIRED",
           "A sandboxed run needs an interactive approval policy or a host approval callback.",
@@ -780,6 +797,22 @@ export class AgenticDriver {
       );
     // Check the sandbox, and resolve and match the grant, before any operation is
     // claimed, so a refusal never leaves an uncertain record.
+    if (request.mode === "device") {
+      if (!options.deviceAccess)
+        throw new DriverError(
+          "FORBIDDEN",
+          "This caller has no grant for on-device runs.",
+        );
+      if (
+        options.deviceAccess !== "unattended" &&
+        !request.approvals &&
+        !this.options.approve
+      )
+        throw new DriverError(
+          "APPROVAL_REQUIRED",
+          "This on-device grant asks first. Select an interactive approval policy and use stream().",
+        );
+    }
     if (request.mode === "sandboxed")
       await checkSandbox(options.signal ?? new AbortController().signal);
     const workspaceRoot = request.workspace
@@ -1238,6 +1271,9 @@ export class AgenticDriver {
                     }
                   : undefined,
                 ...(folder ? { sandbox: { root: folder.root } } : {}),
+                ...(request.mode === "device"
+                  ? { device: { root: workspaceRoot! } }
+                  : {}),
               },
               providerContext,
             );
@@ -1247,13 +1283,15 @@ export class AgenticDriver {
           (error) => controller.abort(error),
           event,
           diagnostic?.stage("provider"),
-          folder
+          folder || request.mode === "device"
             ? nativePermissionRelay({
                 approvals: this.approvals,
                 approve: this.options.approve,
                 policy: request.approvals,
                 provider: request.provider,
                 context,
+                device:
+                  request.mode === "device" ? options.deviceAccess : undefined,
                 cancel: (error) => controller.abort(error),
                 idle: (paused) => {
                   idlePaused = paused;
@@ -1560,7 +1598,9 @@ export class AgenticDriver {
         : workspaceDispatched
           ? new DriverError(
               cause.code,
-              "The sandboxed run stopped after it was handed to the native agent. Changes in the folder are uncertain; inspect it before any replacement run.",
+              request.mode === "device"
+                ? "The on-device run stopped after it was handed to the native agent. Its effects on this computer are uncertain; inspect them before any replacement run."
+                : "The sandboxed run stopped after it was handed to the native agent. Changes in the folder are uncertain; inspect it before any replacement run.",
               false,
               "uncertain",
               cause.limit,

@@ -43,6 +43,14 @@ to load that change. Concurrent writers use an exclusive file lock. If a host
 crashes during a save, its operator must reconcile the configuration before
 removing a stale `.management-lock` file.
 
+### Full access to this computer
+
+When the host has [on-device mode](native-tools.md#on-device-mode-codex-unreleased) on,
+the snapshot has `deviceGrants`: the `id`, `subject`, `providers`, `workspaces` and
+`access` (`ask` or `unattended`) of each static token that holds it. The panel lists them
+as **Full access to this computer**. They are read-only here; only the host's
+configuration file can change them.
+
 ### Connection definitions
 
 Newer hosts also return optional `providerDefinitions`, a pure setup catalog for

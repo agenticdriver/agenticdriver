@@ -67,6 +67,23 @@ export async function managedHost(
     supportedKinds: providerDefinitions().map((p) => p.kind),
     providerDefinitions: providerDefinitions({ ownedSignIn }),
     removalSupported: true,
+    ...(config.deviceMode
+      ? {
+          deviceGrants: config.tokens.flatMap((token) =>
+            token.deviceAccess
+              ? [
+                  {
+                    id: token.id,
+                    subject: token.subject,
+                    providers: [...token.providers],
+                    workspaces: [...(token.workspaces ?? [])],
+                    access: token.deviceAccess,
+                  },
+                ]
+              : [],
+          ),
+        }
+      : {}),
   });
   const configure: ProviderManagement["configure"] = (input) => {
     const operation = queue.then(async () => {

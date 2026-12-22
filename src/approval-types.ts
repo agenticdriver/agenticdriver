@@ -62,7 +62,7 @@ export function matchesApprovalDecision(
   );
 }
 
-/** Reserved approval names for a native agent's own permission requests in sandboxed mode. */
+/** Reserved approval names for a native agent's own permission requests. */
 export const NATIVE_PERMISSION_TOOLS = [
   "native_command",
   "native_file_change",
@@ -73,5 +73,12 @@ export type NativePermissionTool = (typeof NATIVE_PERMISSION_TOOLS)[number];
 export function isReservedToolName(name: string): boolean {
   return name.startsWith("native_");
 }
+/**
+ * The host owner's grant of on-device runs to one static token. `ask`: every command and
+ * file change waits for a decision. `unattended`: they run without asking, unless the
+ * request itself selects approvals.
+ */
+export const DeviceAccessSchema = z.enum(["ask", "unattended"]);
+export type DeviceAccess = z.infer<typeof DeviceAccessSchema>;
 /** What a native agent is told; cancellation ends the run instead. */
 export type PermissionDecision = "approve" | "deny";

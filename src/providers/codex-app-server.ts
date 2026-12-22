@@ -19,11 +19,15 @@ import {
   appServerArguments,
   codexProgram,
   codexRule,
+  commandRules,
+  deviceControls,
+  deviceModeActive,
   restrictions,
   sandboxedControls,
   sandboxedProfileActive,
   threadParams,
   turnParams,
+  untrustedFolder,
 } from "./codex-controls.js";
 import { nativeMcpBridge } from "./native-mcp-bridge.js";
 import { cliVersion, codexAccount } from "./connection-metadata.js";
@@ -193,6 +197,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
         historyContinuation: true,
         nativeContinuation: false,
         sandboxed: qualifiedPlatform,
+        device: qualifiedPlatform,
       },
       models: options.models,
       usageStatId: "codex",
@@ -266,7 +271,8 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
           "UNSUPPORTED_TOOLS",
           "The Codex text adapter does not expose application tools.",
         );
-      const root = request.sandbox?.root;
+      const device = request.device !== undefined;
+      const root = (request.device ?? request.sandbox)?.root;
       const requestPermission = context.requestPermission;
       if (
         root &&
@@ -274,7 +280,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
       )
         throw new DriverError(
           "SANDBOX_UNAVAILABLE",
-          "A sandboxed Codex run needs qualified Linux x64 Codex, no tools and an approval relay.",
+          "A sandboxed or on-device Codex run needs qualified Linux x64 Codex, no tools and an approval relay.",
         );
       // Paths Codex reported for each file-change item, checked when it asks to apply them.
       const fileChanges = new Map<
@@ -298,6 +304,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
       let phase = 0;
       let text = "";
       const completedItems = new Set<string>();
+      const asked = new Set<unknown>();
       let send: (value: unknown) => void;
       let end: () => void;
       const protocol = new AbortController();
@@ -321,6 +328,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
             threadId,
             model: request.model,
             root,
+            device,
             effort: options.reasoningEffort,
             text: toolsEnabled
               ? codexHistory(request, bridge?.name).input
@@ -332,11 +340,18 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
       let launch = {
         command: executable,
         arguments: appServerArguments(
-          root ? sandboxedControls(accountProfile) : restrictions,
+          root
+            ? [
+                ...(device
+                  ? deviceControls
+                  : sandboxedControls(accountProfile)),
+                ...untrustedFolder(root),
+              ]
+            : restrictions,
         ),
       };
       try {
-        if (root) {
+        if (root && !device) {
           const program = await codexProgram(executable);
           sandbox = await openSandbox({
             root,
@@ -400,7 +415,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                 } catch {
                   throw invalid();
                 }
-                // Sandboxed mode relays exactly Codex's three approval requests.
+                // Runs with native tools relay exactly Codex's three approval requests.
                 if (
                   root &&
                   typeof message.method === "string" &&
@@ -415,10 +430,11 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                   )
                     throw invalid();
                   const id = message.id;
+                  asked.add(params.itemId);
                   void codexPermission(
                     message.method,
                     params,
-                    root,
+                    device ? undefined : root,
                     fileChanges,
                   )
                     .then(async (mapped) => {
@@ -472,8 +488,16 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                   phase++;
                   if (phase === 1) {
                     send({ method: "initialized" });
-                    rpc(2, "config/read", { includeLayers: false });
+                    rpc(2, "config/read", {
+                      includeLayers: device,
+                      ...(device ? { cwd: root } : {}),
+                    });
                   } else if (phase === 2) {
+                    if (device && commandRules(value))
+                      throw new DriverError(
+                        "CLI_POLICY_VIOLATION",
+                        "Codex rules files on this host let commands run without asking. The host owner must move them out of the connection's Codex profile and /etc/codex, or use a separate account for on-device runs.",
+                      );
                     const config = object.parse(value.config);
                     const servers =
                       config.mcp_servers === undefined
@@ -507,12 +531,20 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                         model: request.model,
                         cwd,
                         root,
+                        device,
                         config: overrides,
                       }),
                     );
                   } else if (phase === 3) {
-                    // Without this profile, commands could read the sign-in.
-                    if (root && !sandboxedProfileActive(value)) throw policy();
+                    // Without this profile, sandboxed commands could read the sign-in.
+                    // Without these settings, a device run would not ask first.
+                    if (
+                      root &&
+                      !(device ? deviceModeActive : sandboxedProfileActive)(
+                        value,
+                      )
+                    )
+                      throw policy();
                     threadId = z
                       .string()
                       .min(1)
@@ -589,6 +621,16 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                       if (!paths) throw invalid();
                       fileChanges.set(z.string().parse(item.id), paths);
                     }
+                    // Too late to prevent, but the run must not go on unasked.
+                    if (
+                      device &&
+                      message.method === "item/completed" &&
+                      !asked.has(item.id) &&
+                      (type === "fileChange"
+                        ? item.status === "completed"
+                        : typeof item.exitCode === "number")
+                    )
+                      throw policy();
                     context.reportProgress();
                     return;
                   }

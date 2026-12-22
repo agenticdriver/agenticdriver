@@ -403,6 +403,10 @@ configuration directory) and grant the id through the token's `workspaces` array
 [sandboxed mode](native-tools.md#sandboxed-mode-codex-unreleased), including what the
 host needs.
 
+`deviceMode: { "enabled": true }` with `deviceAccess` on a token gives that token **full
+access to this computer** through an agent. It is off by default. Read
+[on-device mode](native-tools.md#on-device-mode-codex-unreleased) before you use it.
+
 Application-owned functions can execute in any language client without installing
 code on the host. Enable `applicationTools: { "enabled": true }` and grant each
 permitted name through the token's `applicationTools` array. Host and token review

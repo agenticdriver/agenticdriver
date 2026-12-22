@@ -416,9 +416,9 @@ test("sandboxed runs fail closed before dispatch", async (t) => {
       driver.validate({
         ...sandboxedRequest,
         approvals: interactive,
-        mode: "device" as never,
+        mode: "device",
       }),
-    { code: "INVALID_REQUEST" },
+    { code: "DEVICE_MODE_DISABLED" },
   );
   const { workspace: _workspace, ...freshRequest } = sandboxedRequest;
   assert.equal(
@@ -490,7 +490,7 @@ test("sandboxed runs fail closed before dispatch", async (t) => {
           },
         ],
       }),
-    { code: "SANDBOX_TOOLS_CONFLICT" },
+    { code: "NATIVE_TOOLS_CONFLICT" },
   );
   await assert.rejects(
     driver.run({ ...sandboxedRequest, approvals: interactive }),

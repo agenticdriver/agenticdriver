@@ -2894,7 +2894,38 @@
             "type": "array",
             "items": { "type": "string", "minLength": 1, "maxLength": 256 }
           },
-          "removalSupported": { "type": "boolean" }
+          "removalSupported": { "type": "boolean" },
+          "deviceGrants": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+                "subject": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "providers": {
+                  "maxItems": 32,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "workspaces": {
+                  "maxItems": 32,
+                  "type": "array",
+                  "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+                },
+                "access": { "type": "string", "enum": ["ask", "unattended"] }
+              },
+              "required": ["id", "subject", "providers", "workspaces", "access"]
+            }
+          }
         },
         "required": ["version", "revision", "providers", "supportedKinds"],
         "$defs": {
@@ -3892,7 +3923,10 @@
                 "required": ["mode", "idlePolicy"],
                 "additionalProperties": false
               },
-              "mode": { "type": "string", "enum": ["restricted", "sandboxed"] },
+              "mode": {
+                "type": "string",
+                "enum": ["restricted", "sandboxed", "device"]
+              },
               "workspace": {
                 "type": "string",
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
@@ -6455,7 +6489,10 @@
             "required": ["mode", "idlePolicy"],
             "additionalProperties": false
           },
-          "mode": { "type": "string", "enum": ["restricted", "sandboxed"] },
+          "mode": {
+            "type": "string",
+            "enum": ["restricted", "sandboxed", "device"]
+          },
           "workspace": {
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"

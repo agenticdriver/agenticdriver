@@ -281,5 +281,14 @@
       "models": []
     }
   ],
-  "executionProviders": []
+  "executionProviders": [],
+  "deviceGrants": [
+    {
+      "id": "workstation-app",
+      "subject": "My editor",
+      "providers": ["codex"],
+      "workspaces": ["scratch"],
+      "access": "ask"
+    }
+  ]
 }

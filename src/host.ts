@@ -52,6 +52,7 @@ import {
 } from "./job-types.js";
 import { SqliteJobStore } from "./sqlite-job-store.js";
 import { HostProviderConfigSchema } from "./provider-config.js";
+import { DeviceAccessSchema } from "./approval-types.js";
 import { WorkspaceConfigSchema, WorkspaceIdSchema } from "./workspace.js";
 const instance = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
 export { SecretReferenceSchema, secretResolver } from "./secrets.js";
@@ -121,6 +122,8 @@ export const HostConfigSchema = z
               .optional(),
             /** Workspace ids from the host's `workspaces` list. */
             workspaces: z.array(WorkspaceIdSchema).max(32).optional(),
+            /** Full access to this computer. Needs `deviceMode` and at least one workspace. */
+            deviceAccess: DeviceAccessSchema.optional(),
             tools: z
               .array(z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/))
               .max(32)
@@ -143,8 +146,13 @@ export const HostConfigSchema = z
       path: z.string().min(1),
       worker: JobWorkerOptionsSchema.optional(),
     }).optional(),
-    /** Host folders for sandboxed runs. A relative path is resolved from the config directory. */
+    /** Host folders for sandboxed and device runs. A relative path is resolved from the config directory. */
     workspaces: z.array(WorkspaceConfigSchema).max(32).optional(),
+    /** Allow tokens with `deviceAccess` to run agents with this user's full access. */
+    deviceMode: z
+      .object({ enabled: z.literal(true) })
+      .strict()
+      .optional(),
     approvals: z
       .object({
         interactive: z.literal(true),
@@ -312,6 +320,11 @@ export function validateHostConfig(input: unknown): HostConfig {
     throw new DriverError(
       "INVALID_CONFIG",
       "Workspace ids must be unique, and a token may grant only a configured workspace.",
+    );
+  if (config.tokens.some((t) => t.deviceAccess && !t.workspaces?.length))
+    throw new DriverError(
+      "INVALID_CONFIG",
+      "A token with deviceAccess needs at least one workspace to start in.",
     );
   if (!isLoopback(config.listen.host) && !config.tls)
     throw new DriverError(
@@ -523,6 +536,7 @@ export function configuredDriver(
       id: workspace.id,
       path: resolve(directory, workspace.path),
     })),
+    deviceMode: config.deviceMode,
     applicationTools: config.applicationTools,
     sessions: config.sessions,
     approvals: config.approvals
@@ -591,6 +605,7 @@ export async function configuredServer(
       tools: entry.tools,
       approveTools: entry.approveTools,
       workspaces: entry.workspaces,
+      deviceAccess: entry.deviceAccess,
       applicationTools: entry.applicationTools,
       sessions: entry.sessions,
       jobs: entry.jobs,

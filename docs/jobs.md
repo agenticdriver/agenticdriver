@@ -171,7 +171,8 @@ accessing canonical data.
 The first job contract supports stateless history, host-registered tools and
 host approval callbacks. It rejects process-local conversation sessions,
 interactive approval tickets, application executor tickets and
-[sandboxed runs](native-tools.md#sandboxed-mode-codex-unreleased). Use foreground
+[sandboxed](native-tools.md#sandboxed-mode-codex-unreleased) or
+[on-device](native-tools.md#on-device-mode-codex-unreleased) runs. Use foreground
 runs for those interactions and keep durable application checkpoints outside
 the driver. Do not turn historical invocation events into fresh tool calls.
 

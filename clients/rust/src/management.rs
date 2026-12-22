@@ -65,9 +65,28 @@ pub struct ProviderDefinition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub docs_url: Option<String>,
 }
+/// `Ask`: every command and file change waits for a decision. `Unattended`: none does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceAccess {
+    Ask,
+    Unattended,
+}
+/// A static token with full access to the host's computer.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceGrant {
+    pub id: String,
+    pub subject: String,
+    pub providers: Vec<String>,
+    pub workspaces: Vec<String>,
+    pub access: DeviceAccess,
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagementSnapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_grants: Option<Vec<DeviceGrant>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub removal_supported: Option<bool>,
     pub version: u32,
@@ -140,6 +159,12 @@ pub(crate) fn snapshot(value: Value, id: Option<&str>) -> Result<ManagementSnaps
             .is_some_and(|definitions| {
                 definitions.len() > 32 || definitions.iter().any(|d| !valid_definition(d))
             })
+        || parsed.device_grants.as_ref().is_some_and(|grants| {
+            grants.len() > 100
+                || grants
+                    .iter()
+                    .any(|g| g.id.is_empty() || g.subject.is_empty())
+        })
         || parsed
             .providers
             .iter()

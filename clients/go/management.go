@@ -46,7 +46,18 @@ type ProviderDefinition struct {
 	Requirements string                     `json:"requirements,omitempty"`
 	DocsURL      string                     `json:"docsUrl,omitempty"`
 }
+
+// DeviceGrant is a static token with full access to the host's computer. Access is "ask"
+// or "unattended".
+type DeviceGrant struct {
+	ID         string   `json:"id"`
+	Subject    string   `json:"subject"`
+	Providers  []string `json:"providers"`
+	Workspaces []string `json:"workspaces"`
+	Access     string   `json:"access"`
+}
 type ManagementSnapshot struct {
+	DeviceGrants        []DeviceGrant           `json:"deviceGrants,omitempty"`
 	RemovalSupported    *bool                   `json:"removalSupported,omitempty"`
 	Version             int                     `json:"version"`
 	Revision            string                  `json:"revision"`
@@ -105,6 +116,14 @@ func validManagement(value ManagementSnapshot, id string) bool {
 			if !validProviderDefinition(definition) {
 				return false
 			}
+		}
+	}
+	if len(value.DeviceGrants) > 100 {
+		return false
+	}
+	for _, grant := range value.DeviceGrants {
+		if grant.ID == "" || grant.Subject == "" || grant.Providers == nil || grant.Workspaces == nil || (grant.Access != "ask" && grant.Access != "unattended") {
+			return false
 		}
 	}
 	seen := map[string]bool{}

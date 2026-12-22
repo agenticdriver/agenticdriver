@@ -9,6 +9,7 @@ import {
   type ApprovalPolicy,
   type ApprovalRequest,
   type ApprovalResolution,
+  type DeviceAccess,
   type PermissionDecision,
 } from "./approval-types.js";
 import type { EventPayload, ExecutionContext, ToolCall } from "./types.js";
@@ -33,6 +34,14 @@ export type ApprovalAuditRecord =
       approvalId?: string;
       runId?: string;
       code: string;
+    }
+  | {
+      /** The host owner's `unattended` grant answered this native request. */
+      type: "approval.automatic";
+      subject: string;
+      provider: string;
+      runId: string;
+      call: ToolCall;
     };
 
 export interface ApprovalOptions {
@@ -51,10 +60,13 @@ export interface ApprovalPrincipal {
   /** Remote grants are supplied by the host, never by the decision body. */
   providers?: readonly string[];
   approveTools?: readonly string[];
+  /** False when a remote caller has no on-device grant: it cannot decide for such a run. */
+  device?: boolean;
 }
 interface Pending {
   subject: string;
   provider: string;
+  device: boolean;
   approval: ApprovalRequest;
   signal: AbortSignal;
   finish(outcome: ApprovalResolution["outcome"]): ApprovalResolution;
@@ -85,7 +97,7 @@ export class ApprovalManager {
         "This host requires inactivity accounting to continue while awaiting approval.",
       );
   }
-  private audit(record: ApprovalAuditRecord) {
+  audit(record: ApprovalAuditRecord) {
     try {
       const value: unknown = this.options?.onAudit?.(structuredClone(record));
       // Reject accidental async sinks: they cannot enforce a synchronous commit barrier.
@@ -105,6 +117,7 @@ export class ApprovalManager {
     provider: string,
     policy: ApprovalPolicy,
     context: ExecutionContext,
+    device = false,
   ) {
     this.validate(policy);
     context.signal.throwIfAborted();
@@ -190,6 +203,7 @@ export class ApprovalManager {
       approval,
       subject: context.subject,
       provider,
+      device,
       signal: context.signal,
       finish,
     });
@@ -281,7 +295,8 @@ export class ApprovalManager {
       (principal.providers &&
         !principal.providers.includes(pending.provider)) ||
       (principal.approveTools &&
-        !principal.approveTools.includes(pending.approval.call.name))
+        !principal.approveTools.includes(pending.approval.call.name)) ||
+      (pending.device && principal.device === false)
     )
       return reject(
         "FORBIDDEN",
@@ -317,6 +332,8 @@ export interface NativePermissionRelayOptions {
   policy?: ApprovalPolicy;
   provider: string;
   context: ExecutionContext;
+  /** Set for an on-device run, from the caller's grant. */
+  device?: DeviceAccess;
   /** Ends the run; a cancelled native approval is not a decline. */
   cancel(error: DriverError): void;
   /** Suspend or resume inactivity accounting while a person decides. */
@@ -349,15 +366,29 @@ export function nativePermissionRelay(options: NativePermissionRelayOptions) {
         context.signal,
       );
       if (!approved) return "deny";
-    } else if (!policy)
+    } else if (!policy && options.device === "unattended")
+      approvals.audit({
+        type: "approval.automatic",
+        subject: context.subject,
+        provider: options.provider,
+        runId: context.runId,
+        call: structuredClone(call),
+      });
+    else if (!policy)
       throw new DriverError(
         "APPROVAL_REQUIRED",
-        "A sandboxed run needs an interactive approval policy or a host approval callback.",
+        "A run with native tools needs an interactive approval policy or a host approval callback.",
       );
     if (!policy) return "approve";
     let pending: ReturnType<ApprovalManager["request"]>;
     try {
-      pending = approvals.request(call, options.provider, policy, context);
+      pending = approvals.request(
+        call,
+        options.provider,
+        policy,
+        context,
+        options.device !== undefined,
+      );
     } catch (error) {
       // A request that cannot be shown exactly for review is declined, never relayed.
       if (error instanceof DriverError && error.code === "INVALID_TOOL_CALL")

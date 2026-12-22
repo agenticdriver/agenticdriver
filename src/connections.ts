@@ -350,6 +350,7 @@ export function withConnections(
   return {
     ...options,
     tokens: undefined,
+    deviceTokens: options.tokens?.filter((entry) => entry.deviceAccess),
     connections,
     authentication: {
       authenticate: async (token, signal) =>

@@ -1,4 +1,4 @@
-use agenticdriver::{ConfigureProvider, ManagementSnapshot};
+use agenticdriver::{ConfigureProvider, DeviceAccess, ManagementSnapshot};
 
 #[test]
 fn provider_settings_preserve_absent_empty_and_explicit_overrides() {
@@ -43,6 +43,11 @@ fn setup_catalog_and_native_tool_setting_roundtrip() {
     );
     assert_eq!(state.providers[0].application_tools.as_deref(), Some("mcp"));
     assert_eq!(serde_json::to_value(&state).unwrap(), original);
+    let grant = &state.device_grants.as_ref().unwrap()[0];
+    assert_eq!(grant.access, DeviceAccess::Ask);
+    let mut unknown = original.clone();
+    unknown["deviceGrants"][0]["access"] = "always".into();
+    assert!(serde_json::from_value::<ManagementSnapshot>(unknown).is_err());
     let input = ConfigureProvider {
         remove: false,
         revision: state.revision,

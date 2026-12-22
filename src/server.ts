@@ -28,6 +28,7 @@ import {
 import {
   NATIVE_PERMISSION_TOOLS,
   type ApprovalDecision,
+  type DeviceAccess,
 } from "./approval-types.js";
 import {
   type ApplicationToolGrant,
@@ -78,8 +79,10 @@ export interface AccessToken {
   tools?: string[];
   /** Separate permission to decide approvals; invoking tools does not grant it. */
   approveTools?: string[];
-  /** Host workspace ids this token may name in a sandboxed run. */
+  /** Host workspace ids this token may name in a sandboxed or device run. */
   workspaces?: string[];
+  /** Full access to this computer through on-device runs. Only a static token can hold it. */
+  deviceAccess?: DeviceAccess;
   applicationTools?: ApplicationToolGrant[];
   /** Explicit corpus allowlists for each operation. Omitted permissions deny retrieval access. */
   retrieval?: Partial<Record<RetrievalOperation, string[]>>;
@@ -99,6 +102,11 @@ export interface ServerOptions {
   tokens?: AccessToken[];
   /** Application-owned authentication and current resource policy. */
   authentication?: HostAuthentication;
+  /**
+   * Static tokens with `deviceAccess`, set by `withConnections`, which turns `tokens` into
+   * `authentication`. An authentication result itself can never carry that grant.
+   */
+  deviceTokens?: Pick<AccessToken, "token" | "deviceAccess">[];
   host?: string;
   port?: number;
   tls?: { key: string | Buffer; cert: string | Buffer };
@@ -135,6 +143,8 @@ const diagnosticOperations = new Map<string, HostDiagnostic["operation"]>([
   ["/v1/tool-executions/results", "tool"],
   ["/v1/approvals/decisions", "approval"],
 ]);
+const sha256 = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
 const diagnosticOperation = (path: string | undefined) =>
   diagnosticOperations.get(path ?? "") ?? "other";
 
@@ -182,6 +192,11 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
       id: digest.toString("hex"),
     };
   });
+  const deviceGrants = new Map(
+    [...(options.tokens ?? []), ...(options.deviceTokens ?? [])].map(
+      (entry) => [sha256(entry.token), entry.deviceAccess],
+    ),
+  );
   const active = new Set<AbortController>();
   const requests = new Set<Promise<void>>();
   let closing = false;
@@ -321,6 +336,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
           "UNAUTHORIZED",
           "A valid driver bearer token is required.",
         );
+      const deviceAccess = deviceGrants.get(sha256(bearer));
       releaseConnection = options.connections?.observeRequest?.(principal.id);
       negotiateProtocolVersion(
         req.headers[PROTOCOL_VERSION_HEADER.toLowerCase()],
@@ -615,6 +631,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
           subject: principal.subject,
           providers: principal.providers,
           approveTools: principal.approveTools,
+          device: deviceAccess !== undefined,
         });
         json(res, 200, result);
         return;
@@ -641,6 +658,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
       const request = retrievalOperation
         ? undefined
         : driver.validate(body as RunRequest);
+
       if (closing)
         throw new DriverError(
           "HOST_SHUTTING_DOWN",
@@ -661,9 +679,11 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
             ) ||
             (request.retrieval &&
               !principal.retrieval.search.includes(request.retrieval.corpus)) ||
-            // A sandboxed caller must be able to decide every native request it can raise.
+            (request.mode === "device" && !deviceAccess) ||
+            // The caller must be able to decide every native request its run can raise.
             // A workspace grant is matched by the workspace owner.
-            (request.mode === "sandboxed" &&
+            ((request.mode === "sandboxed" ||
+              (request.mode === "device" && deviceAccess === "ask")) &&
               NATIVE_PERMISSION_TOOLS.some(
                 (name) => !principal.approveTools.includes(name),
               )))) ||
@@ -724,6 +744,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
           .filter((grant) => grant.requiresApproval !== false)
           .map((grant) => grant.name),
         workspaces: principal.workspaces,
+        deviceAccess,
         providers: principal.providers,
       };
       if (retrievalOperation) {
@@ -1072,7 +1093,7 @@ function statusFor(code: string) {
       "UNSUPPORTED_TOOLS",
       "UNSUPPORTED_CAPABILITY",
       "UNKNOWN_WORKSPACE",
-      "SANDBOX_TOOLS_CONFLICT",
+      "NATIVE_TOOLS_CONFLICT",
       "RESERVED_TOOL_NAME",
       "UNSUPPORTED_PROTOCOL_VERSION",
       "INVALID_RETRIEVAL",

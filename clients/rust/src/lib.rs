@@ -32,7 +32,7 @@ pub mod management;
 pub mod runtimes;
 pub mod setup;
 pub use management::{
-    ConfigureProvider, ManagementSnapshot, ProviderConfiguration, ProviderConnectionMethod,
+    ConfigureProvider, DeviceAccess, DeviceGrant, ManagementSnapshot, ProviderConfiguration, ProviderConnectionMethod,
     ProviderDefinition,
 };
 pub use runtimes::{
@@ -146,6 +146,7 @@ impl From<std::io::Error> for Error {
 pub enum RunMode {
     Restricted,
     Sandboxed,
+    Device,
 }
 
 #[derive(Debug, Serialize, Default)]
@@ -157,10 +158,11 @@ pub struct RunRequest {
     pub application_tools: Vec<ApplicationToolDefinition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approvals: Option<ApprovalPolicy>,
-    /// `Sandboxed` lets the agent use its own tools in an OS sandbox on the host.
+    /// `Sandboxed` lets the agent use its own tools in an OS sandbox on the host. `Device`
+    /// gives it full access to that computer, where the host owner has granted this.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<RunMode>,
-    /// Sandboxed runs only: a host-configured folder id, never a path.
+    /// A host-configured folder id, never a path. Required for `Device`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -289,3 +289,110 @@ declined.
 [`scripts/qualify-sandboxed-mode.mjs`](../scripts/qualify-sandboxed-mode.mjs) runs the
 real check beside the host, and the
 [2026-12-22 record](validation/provider-harness-14-2026-12-22.md) has the results.
+
+## On-device mode (Codex) — unreleased
+
+In on-device mode the agent works on the **real machine**, with the permissions of the
+user who runs the host, like a coding agent in a terminal. Nothing confines it. It is
+development source for **Codex CLI on Linux x64**; the provider advertises
+`capabilities.device`.
+
+It is off until the host owner turns it on. **Three things are all required:**
+
+1. `deviceMode: { "enabled": true }` in the host configuration;
+2. `deviceAccess` on that one static token, together with a granted folder;
+3. `mode: "device"` in the request.
+
+```json
+{
+  "deviceMode": { "enabled": true },
+  "workspaces": [{ "id": "website", "path": "/home/me/projects/website" }],
+  "approvals": { "interactive": true },
+  "tokens": [
+    {
+      "id": "my-editor",
+      "subject": "my-editor",
+      "providers": ["my-codex"],
+      "workspaces": ["website"],
+      "deviceAccess": "ask",
+      "approveTools": [
+        "native_command",
+        "native_file_change",
+        "native_permission"
+      ],
+      "tokenRef": { "file": "credentials/my-editor.token" }
+    }
+  ]
+}
+```
+
+```ts
+for await (const event of client.stream({
+  provider: "my-codex",
+  model: "gpt-6-luna",
+  mode: "device",
+  workspace: "website",
+  input: "The contact form drops the phone number. Find out why and fix it.",
+  approvals: { mode: "interactive", idlePolicy: "pause" },
+})) {
+  // Decide each approval.requested.
+}
+```
+
+- **It is never a default and never a fallback.** A sandboxed run that cannot start fails.
+- **A paired connection or an application's own authentication cannot receive it**, and
+  cannot decide an approval of an on-device run either.
+- **The folder is a starting point, not a boundary.** `workspace` is required.
+- An embedded application passes `deviceMode` to `AgenticDriver` and `deviceAccess` in
+  the trusted run options of each run.
+- The [provider panel](provider-management.md) lists every such token to people who
+  manage the host, as **Full access to this computer**.
+
+### What asks first
+
+With `deviceAccess: "ask"`, every command and every file change waits for a decision, with
+the same three approval names as sandboxed mode. An approval covers that one action. **An
+approved command can do anything the host's user can do**, on the network too, and so can
+every program it starts. Read the command, not only its reason.
+
+- Codex runs with `approvalPolicy: "untrusted"`. In 0.157.0 and 0.179.0 it then asks before
+  **every** command, `ls` included, and before every edit. There is no built-in list of
+  safe commands.
+- **Codex does not ask before typing into a command that is still running**, so an approved
+  `bash` would have been an open door. The adapter turns interactive terminals off: a
+  command has no open input. What stays unasked is reading the output of a command the
+  agent started, or interrupting it.
+- **The one exception is Codex's own rules files** (`rules/*.rules`): a command they allow
+  runs without asking. Codex adds one whenever someone picks "don't ask again" in its
+  terminal. So the adapter:
+  - keeps Codex from trusting the folder, so a `.codex` directory in it is not loaded (left
+    alone, Codex would trust it and record that in the account's `config.toml`);
+  - refuses the run with `CLI_POLICY_VIOLATION` when the connection's Codex profile or
+    `/etc/codex` has a rules file. Move it away, or give the connection its own account.
+- The run is stopped if Codex does not confirm these settings, or reports a command or edit
+  it did not ask about. The second is an alarm, not a lock: that action has already run.
+- A Codex version that offers the agent interactive terminals anyway fails the version check.
+- A file change shows paths and kinds, not the content.
+
+**Not asked, because the agent does not choose them:** Codex starting up, which reads its
+own settings and the user's shell startup files, and its requests to the model.
+
+`deviceAccess: "unattended"` lets that token run **without asking**. Only the host's
+configuration can say so. No request field turns approvals off: with `"ask"`, a request
+without `approvals` is refused. A request may be stricter: with `"unattended"` and
+`approvals`, it asks. Each automatic approval goes to the host's `onApprovalAudit` sink as
+`approval.automatic`.
+
+### Afterwards
+
+- Changed files are not returned; they are on the machine. An `outputArtifact` still works.
+- **Nothing is undone.** A run that fails or is cancelled after it was handed to Codex has
+  `outcome: "uncertain"`: look at what changed before running it again.
+- Cancelling ends Codex and the commands it is running. A program that an approved command
+  deliberately detached keeps running, as it would from a terminal.
+- As in sandboxed mode: no application tools, no detached jobs, no resume, and account tool
+  servers, hooks and web search stay off.
+
+[`scripts/qualify-device-mode.mjs`](../scripts/qualify-device-mode.mjs) runs the real
+check, and the [2026-12-22 record](validation/provider-harness-15-2026-12-22.md) has the
+results.

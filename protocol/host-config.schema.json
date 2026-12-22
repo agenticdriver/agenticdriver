@@ -645,6 +645,7 @@
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
             }
           },
+          "deviceAccess": { "type": "string", "enum": ["ask", "unattended"] },
           "tools": {
             "default": [],
             "maxItems": 32,
@@ -768,6 +769,12 @@
         "required": ["id", "path"],
         "additionalProperties": false
       }
+    },
+    "deviceMode": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean", "const": true } },
+      "required": ["enabled"],
+      "additionalProperties": false
     },
     "approvals": {
       "type": "object",

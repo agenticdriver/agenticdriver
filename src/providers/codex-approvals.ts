@@ -105,11 +105,12 @@ function profilePaths(
   return { read, write };
 }
 
-async function inside(root: string, paths: readonly string[]) {
+/** Without a root (an on-device run) no location is outside, but each must be a host path. */
+async function inside(root: string | undefined, paths: readonly string[]) {
   const resolved = paths.map(hostPath);
   return (
     resolved.every((path): path is string => path !== undefined) &&
-    withinWorkspace(root, resolved)
+    (root === undefined || withinWorkspace(root, resolved))
   );
 }
 
@@ -126,13 +127,13 @@ const arguments_ = (values: Record<string, Json | undefined>) =>
 
 /**
  * Maps one Codex approval request to a reserved-name approval, or declines it when
- * it names a location outside the canonical workspace root. Never relays a request
+ * it names a location outside the canonical workspace root, if there is one. Never relays a request
  * whose paths cannot be checked.
  */
 export async function codexPermission(
   method: CodexApprovalMethod,
   params: unknown,
-  root: string,
+  root: string | undefined,
   fileChanges: FileChanges,
 ): Promise<MappedPermission> {
   if (method === "item/commandExecution/requestApproval") {

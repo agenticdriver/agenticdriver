@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { HostProviderConfigSchema } from "./provider-config.js";
+import { DeviceAccessSchema } from "./approval-types.js";
 import type { ProviderSetup } from "./setup-types.js";
 import type { ProviderRuntimes } from "./runtime-types.js";
 export {
@@ -47,6 +48,19 @@ export const ManagementSnapshotSchema = z.object({
   executionProviders: z.array(z.string().min(1).max(256)).max(256).optional(),
   /** Older hosts omit this and reject configure requests with remove. */
   removalSupported: z.boolean().optional(),
+  /** Static tokens with full access to this computer, while on-device runs are enabled. */
+  deviceGrants: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(256),
+        subject: z.string().min(1).max(128),
+        providers: z.array(z.string().min(1).max(256)).max(32),
+        workspaces: z.array(z.string().min(1).max(80)).max(32),
+        access: DeviceAccessSchema,
+      }),
+    )
+    .max(100)
+    .optional(),
 });
 export type ManagementSnapshot = z.infer<typeof ManagementSnapshotSchema>;
 export const ConfigureProviderSchema = z

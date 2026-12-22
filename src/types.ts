@@ -15,6 +15,7 @@ import {
   ApprovalPolicySchema,
   type ApprovalRequest,
   type ApprovalResolution,
+  type DeviceAccess,
   type PermissionDecision,
 } from "./approval-types.js";
 import { WorkspaceIdSchema } from "./workspace.js";
@@ -66,10 +67,14 @@ export const RunRequestSchema = z
     approvals: ApprovalPolicySchema.optional(),
     /**
      * `restricted` (the default): the agent's own tools are off. `sandboxed`: it uses its
-     * own shell and file tools in an OS sandbox. Excludes tools and application tools.
+     * own shell and file tools in an OS sandbox. `device`: it uses them on the real machine,
+     * where the host owner allows it. The last two exclude tools and application tools.
      */
-    mode: z.enum(["restricted", "sandboxed"]).optional(),
-    /** Sandboxed runs only: a host-configured folder id, never a path. Omit for a fresh private folder. */
+    mode: z.enum(["restricted", "sandboxed", "device"]).optional(),
+    /**
+     * A host-configured folder id, never a path. Sandboxed runs may omit it for a fresh
+     * private folder. Device runs need it, as the folder to start in.
+     */
     workspace: WorkspaceIdSchema.optional(),
     applicationTools: z
       .array(ApplicationToolDefinitionSchema)
@@ -134,7 +139,7 @@ export interface ProviderContext extends ExecutionContext {
   /** Emit new visible text only; the final turn must still contain the full text. */
   emitText(text: string): void;
   /**
-   * Present only on sandboxed runs. Relays one native permission request under a
+   * Present only on sandboxed and device runs. Relays one native permission request under a
    * reserved `native_*` name while the turn keeps running.
    */
   requestPermission?(call: ToolCall): Promise<PermissionDecision>;
@@ -166,6 +171,8 @@ export interface ProviderRequest {
   retry?: RetryPolicy;
   /** Canonical folder of a sandboxed run; set only when the provider advertises `sandboxed`. */
   sandbox?: { root: string };
+  /** Canonical starting folder of a device run; set only when the provider advertises `device`. */
+  device?: { root: string };
 }
 export interface ProviderTurn {
   text: string;
@@ -358,6 +365,8 @@ export interface RunOptions {
   providers?: readonly string[];
   /** Trusted workspace ids the caller may name; omitted only for embedded callers. Never from request JSON. */
   workspaces?: readonly string[];
+  /** Trusted on-device grant. Never from request JSON; required for `mode: "device"`, embedded callers included. */
+  deviceAccess?: DeviceAccess;
   signal?: AbortSignal;
   subject?: string;
 }

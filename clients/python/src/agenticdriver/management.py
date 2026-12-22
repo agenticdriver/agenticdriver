@@ -40,6 +40,14 @@ class ProviderDefinition(TypedDict):
     requirements: NotRequired[str]
     docsUrl: NotRequired[str]
 
+class DeviceGrant(TypedDict):
+    """A static token with full access to the host's computer."""
+    id: str
+    subject: str
+    providers: list[str]
+    workspaces: list[str]
+    access: Literal["ask", "unattended"]
+
 class ManagementSnapshot(TypedDict):
     version: int
     revision: str
@@ -48,6 +56,7 @@ class ManagementSnapshot(TypedDict):
     providerDefinitions: NotRequired[list[ProviderDefinition]]
     executionProviders: NotRequired[list[str]]
     removalSupported: NotRequired[bool]
+    deviceGrants: NotRequired[list[DeviceGrant]]
 
 class ConfigureProvider(TypedDict):
     revision: str
@@ -71,6 +80,11 @@ def _definition(value: Any) -> bool:
                and text(m, "interaction", 80) and re.fullmatch(r"[a-z][a-z0-9-]{0,79}", m["interaction"]) is not None
                and m.get("credentialOwner") in ("native-runtime", "host", "none") for m in value["methods"])
 
+def _device_grant(value: Any) -> bool:
+    return (isinstance(value, dict) and all(isinstance(value.get(key), str) and value[key] for key in ("id", "subject"))
+            and all(isinstance(value.get(key), list) and all(isinstance(item, str) and item for item in value[key]) for key in ("providers", "workspaces"))
+            and value.get("access") in ("ask", "unattended"))
+
 def snapshot(value: Any, provider_id: str | None = None, removed: bool = False) -> ManagementSnapshot:
     valid = (
         isinstance(value, dict) and value.get("version") == 1
@@ -82,6 +96,7 @@ def snapshot(value: Any, provider_id: str | None = None, removed: bool = False) 
         and all(isinstance(k, str) and k for k in value["supportedKinds"])
         and ("executionProviders" not in value or (isinstance(value["executionProviders"], list) and all(isinstance(p, str) and p for p in value["executionProviders"])))
         and ("providerDefinitions" not in value or (isinstance(value["providerDefinitions"], list) and len(value["providerDefinitions"]) <= 32 and all(_definition(d) for d in value["providerDefinitions"])))
+        and ("deviceGrants" not in value or (isinstance(value["deviceGrants"], list) and len(value["deviceGrants"]) <= 100 and all(_device_grant(g) for g in value["deviceGrants"])))
     )
     if valid:
         ids = []

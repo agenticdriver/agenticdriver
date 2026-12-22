@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { access, mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -52,6 +53,7 @@ const PERMISSIONS = "agenticdriver";
  */
 export const sandboxedControls = (accountProfile: string) => [
   ...shared,
+  "features.unified_exec_tty=false",
   `default_permissions=${JSON.stringify(PERMISSIONS)}`,
   `permissions.${PERMISSIONS}={filesystem={":root"="read",":workspace_roots"="write",":slash_tmp"="write",${JSON.stringify(accountProfile)}="deny"},network={enabled=false}}`,
   'approval_policy="on-request"',
@@ -59,6 +61,66 @@ export const sandboxedControls = (accountProfile: string) => [
   "features.request_permissions_tool=false",
   "features.exec_permission_approvals=false",
 ];
+/**
+ * On-device mode: the same native tools with no sandbox. Codex's start refuses
+ * `approval_policy="untrusted"` in settings; the thread and each turn select it. Without a
+ * terminal, a command has no open input: Codex would type into one it approved unasked.
+ */
+export const deviceControls = [
+  ...shared,
+  "features.unified_exec_tty=false",
+  'approval_policy="on-request"',
+  'approvals_reviewer="user"',
+  "features.request_permissions_tool=false",
+  "features.exec_permission_approvals=false",
+];
+/**
+ * Keep Codex from trusting the working folder. It would otherwise record the trust in the
+ * account's `config.toml` and load the folder's `.codex`, whose rules can skip approvals.
+ */
+export const untrustedFolder = (root: string) => [
+  "project_root_markers=[]",
+  `projects={${JSON.stringify(root)}={trust_level="untrusted"}}`,
+];
+/** Whether a `thread/start` answer confirms full access with every action asked about. */
+export const deviceModeActive = (thread: unknown) =>
+  z
+    .object({
+      approvalPolicy: z.literal("untrusted"),
+      approvalsReviewer: z.literal("user"),
+      sandbox: z.object({ type: z.literal("dangerFullAccess") }),
+    })
+    .safeParse(thread).success;
+/**
+ * Whether a `config/read` answer names a settings folder with Codex rules files. A command
+ * that they allow runs without asking, and Codex offers no way to ignore them.
+ */
+export function commandRules(answer: unknown): boolean {
+  const layers = z
+    .array(
+      z.object({
+        name: z.object({
+          file: z.string().optional(),
+          dotCodexFolder: z.string().optional(),
+        }),
+        disabledReason: z.string().nullish(),
+      }),
+    )
+    .parse(z.object({ layers: z.unknown() }).parse(answer).layers);
+  return layers.some(({ name, disabledReason }) => {
+    const folder = name.dotCodexFolder ?? (name.file && dirname(name.file));
+    if (disabledReason || !folder) return false;
+    try {
+      return readdirSync(join(folder, "rules")).some((file) =>
+        file.endsWith(".rules"),
+      );
+    } catch (error) {
+      if (["ENOENT", "ENOTDIR"].includes((error as { code: string }).code))
+        return false;
+      throw error;
+    }
+  });
+}
 /** Whether a `thread/start` answer reports the profile above as the one in force. */
 export const sandboxedProfileActive = (thread: unknown) =>
   z
@@ -106,11 +168,18 @@ export const appServerArguments = (controls: readonly string[]) => [
   ...controls.flatMap((value) => ["--config", value]),
 ];
 
-/** `thread/start` for a restricted run (no `root`) or a sandboxed run. */
+/** `untrusted` asks before every command and edit; `on-request` when a command needs more. */
+const askingPolicy = (device?: boolean) => ({
+  approvalPolicy: device ? "untrusted" : "on-request",
+  approvalsReviewer: "user",
+});
+
+/** `thread/start` for a restricted run (no `root`), a sandboxed run or a device run. */
 export const threadParams = (input: {
   model: string;
   cwd: string;
   root?: string;
+  device?: boolean;
   config: Record<string, unknown>;
 }) => ({
   model: input.model,
@@ -118,8 +187,8 @@ export const threadParams = (input: {
   ...(input.root
     ? {
         cwd: input.root,
-        approvalPolicy: "on-request",
-        approvalsReviewer: "user",
+        ...askingPolicy(input.device),
+        ...(input.device ? { sandbox: "danger-full-access" } : {}),
       }
     : {
         cwd: input.cwd,
@@ -138,18 +207,14 @@ export const turnParams = (input: {
   threadId: string | undefined;
   model: string;
   root?: string;
+  device?: boolean;
   effort?: string;
   text: string;
 }) => ({
   threadId: input.threadId,
   model: input.model,
   ...(input.effort ? { effort: input.effort } : {}),
-  ...(input.root
-    ? {
-        approvalPolicy: "on-request",
-        approvalsReviewer: "user",
-      }
-    : { environments: [] }),
+  ...(input.root ? askingPolicy(input.device) : { environments: [] }),
   input: [{ type: "text", text: input.text }],
 });
 
@@ -304,7 +369,9 @@ async function inventory(input: {
     const running = runProcess(
       input.binary,
       appServerArguments([
-        ...(root ? sandboxedControls(home) : restrictions),
+        ...(root
+          ? [...sandboxedControls(home), ...untrustedFolder(root)]
+          : restrictions),
         ...unreachableModel,
       ]),
       {
@@ -434,6 +501,9 @@ async function inventory(input: {
         await delay(100, undefined, { signal: stop.signal });
         for (const request of await tracedRequests(trace)) {
           const { model } = recordedRequest.parse(request);
+          // The setting removes this word from every tool's description.
+          if (root && /\btty\b/.test(JSON.stringify(request)))
+            throw failed(`native tools could type into a command of ${model}`);
           found.set(model, [
             ...(found.get(model) ?? []),
             // The owned tool is proven by the MCP inventory; some models may also list it directly.

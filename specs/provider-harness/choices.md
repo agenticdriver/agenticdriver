@@ -493,3 +493,36 @@ medium, and Codex 0.157.0 and 0.179.0
 - **Readiness is checked per run, not in `capabilities`.** The capability says the adapter
   supports the mode. The check builds the whole sandbox with a second one nested in it, as
   Codex will.
+
+## On-device mode (slice 15)
+
+Codex 0.157.0 (`00c972e`) and 0.179.0 (`def35dc`), read in source and run on Prometheus on
+2026-12-22 ([note](../../docs/validation/provider-harness-15-2026-12-22.md)).
+
+- **`untrusted` asks before every command.** `render_decision_for_unmatched_command`
+  returns `Prompt` for all of them; the old list of safe commands is gone. An edit always
+  asks too (`assess_patch_safety`). Three ways around it were found and closed:
+  - **Typing into a running command.** `write_stdin` asks only when the terminal's
+    permissions differ from the current ones, and with full access they never do. One
+    approved `bash` would then run anything. `features.unified_exec=false` does not help:
+    Codex turns it back on unless an administrator's requirements pin it. With
+    `features.unified_exec_tty=false` a command has no open input, and the handler refuses
+    one that asks for it. The version check fails if the tools still mention a terminal.
+  - **Rules files.** An `allow` rule skips the approval, and app-server cannot ignore rules.
+    The run is refused if an active settings folder has any `*.rules`. Rejected: parsing
+    them to tell an `allow` from a `forbidden`, which would make us own Codex's rule syntax.
+  - **The working folder's own `.codex`.** With full access, `thread/start` trusts a project
+    folder by itself, writes that to the account's `config.toml` and loads its `.codex`. The
+    folder is passed as untrusted. Slice 14's sandboxed mode had the same side effect for a
+    granted Git folder, so it gets the setting too.
+- **The grant is looked up from the bearer, not from the principal.** The server keeps a map
+  from the hash of each static token to `deviceAccess`. Whatever an authentication callback
+  or a pairing record returns is never consulted, so neither can carry it by mistake.
+- **`"ask"` or `"unattended"` on the token** rather than a second switch. Without
+  `approvals` in the request an `ask` run is refused; nothing in a request can mean "do not
+  ask". A request may ask where the token need not.
+- **`workspace` is required**, although it confines nothing: an agent with full access should
+  not start in a folder nobody chose.
+- **Only a caller with the grant can decide** an approval of an on-device run.
+- **An unasked action stops the run.** This is a tripwire for a future Codex version, not a
+  control: the action has happened by then.

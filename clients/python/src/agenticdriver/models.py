@@ -95,9 +95,10 @@ class RunRequest(_RunRequest, total=False):
     retry: RetryPolicy
     applicationTools: list["ApplicationToolDefinition"]
     approvals: "ApprovalPolicy"
-    # "sandboxed" lets the agent use its own tools in an OS sandbox on the host.
-    mode: Literal["restricted", "sandboxed"]
-    # Sandboxed runs only: a host-configured folder id, never a path.
+    # "sandboxed" lets the agent use its own tools in an OS sandbox on the host. "device" gives
+    # it full access to that computer, where the host owner has granted this to the token.
+    mode: Literal["restricted", "sandboxed", "device"]
+    # A host-configured folder id, never a path. Optional for sandboxed, required for device.
     workspace: str
     tools: list[str]
     requiredCapabilities: list[str]
