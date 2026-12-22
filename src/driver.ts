@@ -36,6 +36,8 @@ import {
   freshFolder,
   removeFolder,
 } from "./sandbox.js";
+import { SetupProfiles, type OpenedSetupProfile } from "./setup-profile.js";
+import type { SetupProfileConfig } from "./setup-profile-types.js";
 import { Workspaces, type WorkspaceConfig } from "./workspace.js";
 import {
   ingestDocument,
@@ -118,6 +120,8 @@ export interface DriverOptions {
   approvals?: ApprovalOptions;
   /** Host folders a sandboxed or device run may name by id. Paths are absolute and host-only. */
   workspaces?: WorkspaceConfig[];
+  /** Folders of skills and rules a sandboxed run may name by id. Paths are absolute and host-only. */
+  profiles?: SetupProfileConfig[];
   /**
    * Allow `mode: "device"`: agents with the full access of the user running this host.
    * Each caller also needs its own `deviceAccess` grant.
@@ -160,6 +164,7 @@ export class AgenticDriver {
   private readonly discovery: ProviderDiscovery;
   private readonly approvals: ApprovalManager;
   private readonly workspaces: Workspaces;
+  private readonly setupProfiles: SetupProfiles;
   private readonly applicationTools: ApplicationToolManager;
   private usagePolicy: UsagePolicy;
   private readonly contextOptions: ReturnType<typeof contextPolicy>;
@@ -187,6 +192,7 @@ export class AgenticDriver {
     );
     this.approvals = new ApprovalManager(options.approvals);
     this.workspaces = new Workspaces(options.workspaces);
+    this.setupProfiles = new SetupProfiles(options.profiles);
     this.applicationTools = new ApplicationToolManager(
       options.applicationTools,
     );
@@ -259,6 +265,11 @@ export class AgenticDriver {
     for (const provider of providers)
       this.providers.set(provider.info.id, provider);
     this.usagePolicy = policy;
+  }
+
+  /** Trusted host management only: checks every configured setup profile now. */
+  inspectSetupProfiles() {
+    return this.setupProfiles.inspect();
   }
 
   /** Runs that have not settled, including those waiting for admission or approval. */
@@ -574,6 +585,14 @@ export class AgenticDriver {
         "INVALID_REQUEST",
         'A workspace is the folder of a sandboxed or on-device run. Set mode: "sandboxed".',
       );
+    if (request.profile) {
+      if (mode !== "sandboxed")
+        throw new DriverError(
+          "INVALID_REQUEST",
+          'A setup profile is for sandboxed runs. Set mode: "sandboxed".',
+        );
+      this.setupProfiles.check(request.profile);
+    }
     if (mode !== "restricted") {
       if (mode === "device" && this.options.deviceMode?.enabled !== true)
         throw new DriverError(
@@ -813,11 +832,15 @@ export class AgenticDriver {
           "This on-device grant asks first. Select an interactive approval policy and use stream().",
         );
     }
+    if (request.profile)
+      this.setupProfiles.check(request.profile, options.profiles);
     if (request.mode === "sandboxed")
       await checkSandbox(options.signal ?? new AbortController().signal);
     const workspaceRoot = request.workspace
       ? await this.workspaces.root(request.workspace, options.workspaces)
       : undefined;
+    if (request.mode === "sandboxed" && workspaceRoot)
+      await this.setupProfiles.outside(workspaceRoot);
     if (!request.idempotencyKey) {
       yield* this.execute(
         request,
@@ -1074,6 +1097,7 @@ export class AgenticDriver {
     let workspaceDispatched = false;
     let folder: { root: string; before: Map<string, string> } | undefined;
     let temporaryFolder: string | undefined;
+    let setup: OpenedSetupProfile | undefined;
     let resolved: Awaited<ReturnType<typeof resolveContext>> | undefined;
     let retrieval: RetrievalResult | undefined;
     const event = (payload: EventPayload): RunEvent => ({
@@ -1242,6 +1266,11 @@ export class AgenticDriver {
         );
         // Sandboxed runs have no application tools, so this happens in one step.
         if (request.mode === "sandboxed") {
+          if (request.profile)
+            setup = await this.setupProfiles.open(
+              request.profile,
+              provider.info.vendor,
+            );
           const root = workspaceRoot ?? (temporaryFolder = await freshFolder());
           folder = { root, before: await folderState(root) };
         }
@@ -1253,7 +1282,9 @@ export class AgenticDriver {
             return provider.complete(
               {
                 model: request.model,
-                instructions,
+                instructions: [setup?.instructions, instructions]
+                  .filter(Boolean)
+                  .join("\n\n"),
                 messages,
                 tools: selectedTools.map(({ tool }) => ({
                   name: tool.name,
@@ -1270,7 +1301,9 @@ export class AgenticDriver {
                       ),
                     }
                   : undefined,
-                ...(folder ? { sandbox: { root: folder.root } } : {}),
+                ...(folder
+                  ? { sandbox: { root: folder.root, skills: setup?.skills } }
+                  : {}),
                 ...(request.mode === "device"
                   ? { device: { root: workspaceRoot! } }
                   : {}),
@@ -1374,6 +1407,7 @@ export class AgenticDriver {
               ...(resolved ? { sources: resolved.sources } : {}),
               ...(artifacts.length ? { artifacts } : {}),
               ...(files?.omitted ? { omittedArtifacts: files.omitted } : {}),
+              ...(setup ? { profile: setup.used } : {}),
               ...(retrieval ? { retrieval } : {}),
             },
           });
@@ -1625,10 +1659,14 @@ export class AgenticDriver {
       controller.abort();
       session?.release();
       await resolved?.release();
-      if (temporaryFolder)
-        await removeFolder(temporaryFolder).catch(() => {
-          /* Never replace the run outcome; the folder is private. */
-        });
+      for (const remove of [
+        setup?.close,
+        temporaryFolder && (() => removeFolder(temporaryFolder!)),
+      ])
+        if (remove)
+          await remove().catch(() => {
+            /* Never replace the run outcome; the folder is private. */
+          });
       try {
         // Keep telemetry optional and bounded; a failed sink must not replay a successful run.
         const record = usagePolicy.record({

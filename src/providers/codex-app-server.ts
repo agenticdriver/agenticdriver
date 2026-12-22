@@ -360,6 +360,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
             root,
             profile: accountProfile,
             programs: program.programs,
+            skills: request.sandbox?.skills,
             hidden: await personalRules(accountProfile),
             env,
             hosts: codexHosts,

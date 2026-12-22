@@ -144,6 +144,8 @@ const certificates = [
   "CODEX_CA_CERTIFICATE",
 ] as const;
 
+/** Where a run's setup-profile skills are inside the sandbox. */
+export const SKILLS_PATH = "/opt/agenticdriver/skills";
 
 export interface SandboxInput {
   /** Canonical folder the agent works in. Writable, at the same path inside. */
@@ -152,6 +154,8 @@ export interface SandboxInput {
   profile: string;
   /** Vendor program files, read-only at a fixed path inside. */
   programs: readonly { source: string; target: string }[];
+  /** Skill folders of a setup profile, read-only at `SKILLS_PATH`. */
+  skills?: string;
   /** Files of the profile that the agent must not see, by their paths inside it. */
   hidden?: readonly string[];
   /** From `cliEnvironment()`; the sandbox keeps only what still means something inside. */
@@ -194,6 +198,7 @@ export function sandboxArguments(input: SandboxInput): string[] {
       source,
       target,
     ]),
+    ...(input.skills ? ["--ro-bind", input.skills, SKILLS_PATH] : []),
     "--bind",
     input.profile,
     input.profile,

@@ -34,6 +34,11 @@ func TestSetupCatalogAndNativeToolSettingRoundtrip(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("setup catalog changed on roundtrip")
 	}
+	state.SetupProfiles[1].Error = ""
+	if validManagement(state, "native") {
+		t.Fatal("setup profile without contents or error accepted")
+	}
+	state.SetupProfiles = nil
 	(*state.ProviderDefinitions)[0].Methods = nil
 	if validManagement(state, "native") {
 		t.Fatal("empty methods accepted")

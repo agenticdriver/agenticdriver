@@ -4,7 +4,8 @@
     "model": "gpt-6-luna",
     "input": "Read brief.md and make a logo as logo.svg and logo.png.",
     "mode": "sandboxed",
-    "workspace": "brand-brief"
+    "workspace": "brand-brief",
+    "profile": "brand-setup"
   },
   "result": {
     "runId": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
@@ -35,7 +36,14 @@
         "sourceIds": []
       }
     ],
-    "omittedArtifacts": { "count": 2, "names": ["logo/print.pdf"] }
+    "omittedArtifacts": { "count": 2, "names": ["logo/print.pdf"] },
+    "profile": {
+      "id": "brand-setup",
+      "name": "Brand setup",
+      "version": "v1.a1b2c3",
+      "skills": ["logo-rules"],
+      "rules": null
+    }
   },
   "invalidArtifacts": [
     { "name": "../logo.svg" },
@@ -54,5 +62,13 @@
     { "count": 0, "names": [] },
     { "count": 1, "names": ["../logo.svg"] },
     { "count": 1 }
+  ],
+  "invalidProfiles": [
+    { "id": "../brand-setup" },
+    { "name": "" },
+    { "version": "" },
+    { "skills": null },
+    { "skills": [""] },
+    { "rules": 1 }
   ]
 }

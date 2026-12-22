@@ -73,6 +73,8 @@ import {
   ContextMediaTypeSchema,
 } from "./context-types.js";
 export type * from "./context-types.js";
+import { UsedSetupProfileSchema } from "./setup-profile-types.js";
+export type * from "./setup-profile-types.js";
 export type * from "./retrieval-types.js";
 export type * from "./ingestion-types.js";
 import { IngestResultSchema, type IngestRequest } from "./ingestion-types.js";
@@ -180,6 +182,7 @@ const resultSchema = z
       .max(MAX_RETURNED_FILES + 1)
       .optional(),
     omittedArtifacts: OmittedArtifactsSchema.optional(),
+    profile: UsedSetupProfileSchema.optional(),
     retrieval: RetrievalResultSchema.optional(),
   })
   .refine(validContextResult)

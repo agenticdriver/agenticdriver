@@ -48,7 +48,9 @@ type Request struct {
 	Mode string `json:"mode,omitempty"`
 	// Workspace is a host-configured folder id, never a path. It is optional for sandboxed
 	// runs and required for device runs.
-	Workspace            string            `json:"workspace,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	// Profile is a setup profile the host configured and granted. Only for sandboxed runs.
+	Profile              string            `json:"profile,omitempty"`
 	Retrieval            *RetrievalRequest `json:"retrieval,omitempty"`
 	Attachments          []ContextInput    `json:"attachments,omitempty"`
 	OutputArtifact       *ArtifactRequest  `json:"outputArtifact,omitempty"`
@@ -90,6 +92,7 @@ type Result struct {
 	Sources          []ContextManifest `json:"sources,omitempty"`
 	Artifacts        []DraftArtifact   `json:"artifacts,omitempty"`
 	OmittedArtifacts *OmittedArtifacts `json:"omittedArtifacts,omitempty"`
+	Profile          *UsedSetupProfile `json:"profile,omitempty"`
 	RunID            string            `json:"runId"`
 	Provider         string            `json:"provider"`
 	Model            string            `json:"model"`

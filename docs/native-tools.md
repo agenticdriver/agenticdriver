@@ -75,8 +75,8 @@ when the native assistant event provides it; missing cost remains unknown.
 Inherited MCP servers, hooks and local execution capabilities remain disabled
 by the qualified adapter controls. Codex's internal sandboxed
 JavaScript, clock and MCP metadata operations remain native utilities; they are
-not SDK application callbacks. Global native instructions/skill descriptions can
-still enter context, and these controls are not an OS isolation boundary. Keep
+not SDK application callbacks. The account's global `AGENTS.md` can still enter
+Codex's context, and these controls are not an OS isolation boundary. Keep
 untrusted tenants in separate restricted host processes/containers. Native CLI
 retries and provider-side limits retain the limitations in [provider setup](providers.md).
 
@@ -231,6 +231,15 @@ the environment that its commands inherit.
 - **What the agent reads goes to the model provider**, as in every mode.
 - A sandbox shares the host's kernel. It is not a virtual machine.
 - The run's folder has no disk quota.
+
+### Skills and rules
+
+A sandboxed run sees **no skill or rules file of the account, the folder or a plugin**. That
+includes the global `AGENTS.md` of a Codex account, which restricted and on-device runs do
+load: Codex has no setting against it, so the sandbox hides the file.
+
+To give the agent skills and rules that you chose, the same for every account, name a
+[setup profile](setup-profiles.md) in the request.
 
 ### Files that come back
 

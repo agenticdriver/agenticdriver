@@ -494,6 +494,42 @@ medium, and Codex 0.157.0 and 0.179.0
   supports the mode. The check builds the whole sandbox with a second one nested in it, as
   Codex will.
 
+## Setup profiles (slice 16)
+
+Probed without a prompt or an account on Claude Code 2.1.353 with Agent SDK 0.3.282, and on
+Codex 0.157.0 and 0.179.0, then run on Prometheus
+([note](../../docs/validation/provider-harness-16-2026-12-22.md)).
+
+- **The skills are listed in the instructions, for both vendors.** Both have a loader that can
+  be limited to one folder. Each would have weakened a control:
+  - **Claude Code**: a local plugin plus `skills: ["<plugin>:<name>"]` shows exactly the chosen
+    skill. It needs `--safe-mode` and `--disable-slash-commands` removed, which brings about 30
+    built-in commands back, so the inventory check could no longer demand none. Native loading
+    also honours a skill's `allowed-tools`, hooks and shell expansion.
+  - **Codex**: `selectedCapabilityRoots` in `thread/start` is experimental, needs the skill
+    listing on, and 0.179.0 leaves the descriptions out. A skill there may ask for an MCP
+    server to be installed.
+  - One mechanism means both vendors get the same words, and a skill is only text and files.
+- **Codex's own skills were never off.** `features.skip_host_skill_discovery` is ignored by the
+  app-server, which registers its host provider regardless. The account's, the folder's and
+  the bundled skills were listed in every mode, and a `$name` in the prompt loaded one. Now
+  the listing is off, and each skill `skills/list` finds is disabled by path for the thread.
+  The version check plants one and must not see it.
+- **A Codex account's global `AGENTS.md` is hidden by the sandbox**, as no setting turns it
+  off. `thread/start` reports `instructionSources`; a sandboxed run stops unless it is empty.
+  Rejected: doing the same for restricted and on-device runs, which have no mounts of ours.
+- **A folder's name is the skill's name.** The front matter's `name` may differ and is not
+  needed; two names for one skill would need a rule for which wins.
+- **`yaml` is a new dependency** (ISC, none of its own). Descriptions in real skills use
+  quotes, colons and folded blocks; a hand-written subset would misread some silently.
+- **The copy is checked, not the source**, so nothing can change between check and use.
+- **A workspace may not contain a profile or lie in one.** The agent could otherwise rewrite
+  the skills of every later run, with matching hashes.
+- **The panel checks a profile as a run does**, by copying it. A cheaper check could call a
+  profile ready that a run then refuses.
+- Rejected: a profile for paired connections (they cannot name a workspace either), and
+  profiles in restricted mode, where the agent could not open a skill.
+
 ## On-device mode (slice 15)
 
 Codex 0.157.0 (`00c972e`) and 0.179.0 (`def35dc`), read in source and run on Prometheus on

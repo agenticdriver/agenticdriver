@@ -14,7 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
 import { SDK_VERSION } from "../sdk-version.js";
-import { openSandbox, type Sandbox } from "../sandbox.js";
+import { openSandbox, SKILLS_PATH, type Sandbox } from "../sandbox.js";
 import { sumKnownCounts } from "../usage.js";
 import type {
   ProviderAdapter,
@@ -112,6 +112,7 @@ const PROGRAMS = "/opt/agenticdriver";
 async function claudeSandbox(input: {
   root: string;
   profile: string;
+  skills?: string;
   executable: string;
   env: NodeJS.ProcessEnv;
 }): Promise<Sandbox> {
@@ -124,6 +125,7 @@ async function claudeSandbox(input: {
   const sandbox = await openSandbox({
     root: input.root,
     profile: input.profile,
+    skills: input.skills,
     programs: [
       {
         source: await realpath(input.executable),
@@ -348,6 +350,7 @@ export function claudeCode(
           sandbox = await claudeSandbox({
             root,
             profile: accountProfile,
+            skills: request.sandbox?.skills,
             executable,
             env: runtimeEnv,
           });
@@ -362,6 +365,7 @@ export function claudeCode(
           native: sandbox && {
             launch: sandbox,
             sandbox: commandSandbox(accountProfile),
+            readable: request.sandbox?.skills ? [SKILLS_PATH] : [],
             async canUseTool(tool, input, { toolUseID }) {
               const refuse = { behavior: "deny", message: "Declined." };
               try {
@@ -478,6 +482,8 @@ function startSession(
       /** The SDK's sandbox around the process. The version check starts without it. */
       launch?: Pick<Sandbox, "command" | "prefix">;
       sandbox: ReturnType<typeof commandSandbox>;
+      /** Folders besides the run's that `Read` may open; the sandbox mounts them read-only. */
+      readable?: string[];
       canUseTool(
         tool: string,
         input: Record<string, unknown>,
@@ -569,7 +575,11 @@ function startSession(
       },
       persistSession: false,
       ...(native
-        ? { permissionMode: "default", canUseTool: native.canUseTool }
+        ? {
+            permissionMode: "default",
+            canUseTool: native.canUseTool,
+            additionalDirectories: native.readable ?? [],
+          }
         : { permissionMode: "dontAsk", permissionPrompts: "none" }),
       includePartialMessages: true,
       // Flags with no SDK option; the exact pin keeps their passthrough deterministic.

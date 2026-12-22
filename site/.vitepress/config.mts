@@ -78,6 +78,7 @@ export default defineConfig({
         text: "Build application workflows",
         items: [
           { text: "Application tools", link: "/application-tools" },
+          { text: "Setup profiles", link: "/setup-profiles" },
           { text: "Approvals", link: "/approvals" },
           { text: "Context and artifacts", link: "/context" },
           { text: "RAG and vector stores", link: "/retrieval" },

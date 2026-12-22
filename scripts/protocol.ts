@@ -35,6 +35,7 @@ import {
   OmittedArtifactsSchema,
   ContextMediaTypeSchema,
 } from "../src/context-types.js";
+import { UsedSetupProfileSchema } from "../src/setup-profile-types.js";
 import { UsageRecordSchema } from "../src/usage.js";
 import {
   IngestRequestSchema,
@@ -203,6 +204,10 @@ const schemas = {
   DraftArtifact: z.toJSONSchema(DraftArtifactSchema, {
     target: "draft-2020-12",
   }),
+  UsedSetupProfile: z.toJSONSchema(UsedSetupProfileSchema, {
+    io: "input",
+    target: "draft-2020-12",
+  }),
   OmittedArtifacts: z.toJSONSchema(OmittedArtifactsSchema, {
     target: "draft-2020-12",
   }),
@@ -259,6 +264,7 @@ const schemas = {
         items: ref("DraftArtifact"),
       },
       omittedArtifacts: ref("OmittedArtifacts"),
+      profile: ref("UsedSetupProfile"),
       retrieval: ref("RetrievalResult"),
       usage: ref("Usage"),
       steps: { type: "integer", minimum: 1 },

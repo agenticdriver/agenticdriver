@@ -19,7 +19,12 @@ import {
   type PermissionDecision,
 } from "./approval-types.js";
 import { WorkspaceIdSchema } from "./workspace.js";
+import {
+  SetupProfileIdSchema,
+  type UsedSetupProfile,
+} from "./setup-profile-types.js";
 export type * from "./approval-types.js";
+export type * from "./setup-profile-types.js";
 import {
   RetrievalRequestSchema,
   type RetrievalResult,
@@ -76,6 +81,8 @@ export const RunRequestSchema = z
      * private folder. Device runs need it, as the folder to start in.
      */
     workspace: WorkspaceIdSchema.optional(),
+    /** A host-configured set of skills and rules, by id. Sandboxed runs only. */
+    profile: SetupProfileIdSchema.optional(),
     applicationTools: z
       .array(ApplicationToolDefinitionSchema)
       .min(1)
@@ -169,8 +176,11 @@ export interface ProviderRequest {
   tools: ToolDefinition[];
   maxOutputTokens: number;
   retry?: RetryPolicy;
-  /** Canonical folder of a sandboxed run; set only when the provider advertises `sandboxed`. */
-  sandbox?: { root: string };
+  /**
+   * Set only when the provider advertises `sandboxed`: the run's canonical folder, and the
+   * skill folders to pass to `openSandbox`. `instructions` already lists the skills.
+   */
+  sandbox?: { root: string; skills?: string };
   /** Canonical starting folder of a device run; set only when the provider advertises `device`. */
   device?: { root: string };
 }
@@ -305,6 +315,8 @@ export interface RunResult {
   /** The requested artifact first, then the files a sandboxed run created or changed. */
   artifacts?: DraftArtifact[];
   omittedArtifacts?: OmittedArtifacts;
+  /** The setup profile a sandboxed run used. */
+  profile?: UsedSetupProfile;
   retrieval?: RetrievalResult;
 }
 export interface ErrorInfo {
@@ -365,6 +377,8 @@ export interface RunOptions {
   providers?: readonly string[];
   /** Trusted workspace ids the caller may name; omitted only for embedded callers. Never from request JSON. */
   workspaces?: readonly string[];
+  /** Trusted setup profile ids the caller may name; omitted only for embedded callers. Never from request JSON. */
+  profiles?: readonly string[];
   /** Trusted on-device grant. Never from request JSON; required for `mode: "device"`, embedded callers included. */
   deviceAccess?: DeviceAccess;
   signal?: AbortSignal;

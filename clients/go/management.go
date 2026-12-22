@@ -56,7 +56,24 @@ type DeviceGrant struct {
 	Workspaces []string `json:"workspaces"`
 	Access     string   `json:"access"`
 }
+type LeftOut struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// SetupProfileStatus is a configured setup profile's current contents, or an Error that says
+// why it cannot be used.
+type SetupProfileStatus struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name,omitempty"`
+	Version string    `json:"version,omitempty"`
+	Skills  []string  `json:"skills,omitempty"`
+	Rules   []string  `json:"rules,omitempty"`
+	LeftOut []LeftOut `json:"leftOut,omitempty"`
+	Error   string    `json:"error,omitempty"`
+}
 type ManagementSnapshot struct {
+	SetupProfiles       []SetupProfileStatus    `json:"setupProfiles,omitempty"`
 	DeviceGrants        []DeviceGrant           `json:"deviceGrants,omitempty"`
 	RemovalSupported    *bool                   `json:"removalSupported,omitempty"`
 	Version             int                     `json:"version"`
@@ -123,6 +140,14 @@ func validManagement(value ManagementSnapshot, id string) bool {
 	}
 	for _, grant := range value.DeviceGrants {
 		if grant.ID == "" || grant.Subject == "" || grant.Providers == nil || grant.Workspaces == nil || (grant.Access != "ask" && grant.Access != "unattended") {
+			return false
+		}
+	}
+	if len(value.SetupProfiles) > 32 {
+		return false
+	}
+	for _, profile := range value.SetupProfiles {
+		if profile.ID == "" || (profile.Error == "" && (profile.Name == "" || profile.Version == "")) {
 			return false
 		}
 	}

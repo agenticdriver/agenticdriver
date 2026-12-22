@@ -403,6 +403,10 @@ configuration directory) and grant the id through the token's `workspaces` array
 [sandboxed mode](native-tools.md#sandboxed-mode-unreleased), including what the
 host needs.
 
+To give sandboxed runs a set of skills and rules, list its folder as
+`profiles: [{ "id", "path" }]`, up to 32 of them, and grant the id through the token's
+`profiles` array. See [setup profiles](setup-profiles.md).
+
 `deviceMode: { "enabled": true }` with `deviceAccess` on a token gives that token **full
 access to this computer** through an agent. It is off by default. Read
 [on-device mode](native-tools.md#on-device-mode-codex-unreleased) before you use it.

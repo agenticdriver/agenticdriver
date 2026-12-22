@@ -15,7 +15,7 @@ pub mod context;
 pub use citations::validate_source_citations;
 pub use context::{
     ArtifactRequest, ContextInput, ContextManifest, ContextSource, DraftArtifact, OmittedArtifacts,
-    SourceLocation,
+    SourceLocation, UsedSetupProfile,
 };
 pub mod ingestion;
 pub use ingestion::{
@@ -32,8 +32,8 @@ pub mod management;
 pub mod runtimes;
 pub mod setup;
 pub use management::{
-    ConfigureProvider, DeviceAccess, DeviceGrant, ManagementSnapshot, ProviderConfiguration, ProviderConnectionMethod,
-    ProviderDefinition,
+    ConfigureProvider, DeviceAccess, DeviceGrant, LeftOut, ManagementSnapshot,
+    ProviderConfiguration, ProviderConnectionMethod, ProviderDefinition, SetupProfileStatus,
 };
 pub use runtimes::{
     ProviderRuntimeActive, ProviderRuntimeAttempt, ProviderRuntimeError, ProviderRuntimeInfo,
@@ -165,6 +165,9 @@ pub struct RunRequest {
     /// A host-configured folder id, never a path. Required for `Device`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    /// A setup profile the host configured and granted. Only for `Sandboxed` runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retrieval: Option<RetrievalRequest>,
     pub provider: String,
@@ -254,6 +257,8 @@ pub struct RunResult {
     pub artifacts: Option<Vec<DraftArtifact>>,
     #[serde(default, deserialize_with = "context::optional_omitted")]
     pub omitted_artifacts: Option<OmittedArtifacts>,
+    #[serde(default, deserialize_with = "context::optional_profile")]
+    pub profile: Option<UsedSetupProfile>,
     pub run_id: String,
     pub provider: String,
     pub model: String,

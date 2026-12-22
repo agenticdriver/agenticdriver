@@ -2925,6 +2925,71 @@
               },
               "required": ["id", "subject", "providers", "workspaces", "access"]
             }
+          },
+          "setupProfiles": {
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+                },
+                "skills": {
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+                  }
+                },
+                "rules": {
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+                  }
+                },
+                "leftOut": {
+                  "maxItems": 1000,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500,
+                        "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+                      }
+                    },
+                    "required": ["name", "reason"]
+                  }
+                },
+                "error": { "type": "string", "minLength": 1, "maxLength": 2000 }
+              },
+              "required": ["id"]
+            }
           }
         },
         "required": ["version", "revision", "providers", "supportedKinds"],
@@ -3928,6 +3993,10 @@
                 "enum": ["restricted", "sandboxed", "device"]
               },
               "workspace": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
+              },
+              "profile": {
                 "type": "string",
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
               },
@@ -6497,6 +6566,10 @@
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
           },
+          "profile": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
+          },
           "applicationTools": {
             "minItems": 1,
             "maxItems": 32,
@@ -6704,6 +6777,46 @@
         ],
         "additionalProperties": false
       },
+      "UsedSetupProfile": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+          },
+          "skills": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+            }
+          },
+          "rules": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+              },
+              { "type": "null" }
+            ]
+          }
+        },
+        "required": ["id", "name", "version", "skills", "rules"]
+      },
       "OmittedArtifacts": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -6803,6 +6916,7 @@
           "omittedArtifacts": {
             "$ref": "#/components/schemas/OmittedArtifacts"
           },
+          "profile": { "$ref": "#/components/schemas/UsedSetupProfile" },
           "retrieval": { "$ref": "#/components/schemas/RetrievalResult" },
           "usage": { "$ref": "#/components/schemas/Usage" },
           "steps": { "type": "integer", "minimum": 1 },

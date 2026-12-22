@@ -48,6 +48,20 @@ class DeviceGrant(TypedDict):
     workspaces: list[str]
     access: Literal["ask", "unattended"]
 
+class LeftOut(TypedDict):
+    name: str
+    reason: str
+
+class SetupProfileStatus(TypedDict):
+    """A configured setup profile's current contents, or why it cannot be used."""
+    id: str
+    name: NotRequired[str]
+    version: NotRequired[str]
+    skills: NotRequired[list[str]]
+    rules: NotRequired[list[str]]
+    leftOut: NotRequired[list[LeftOut]]
+    error: NotRequired[str]
+
 class ManagementSnapshot(TypedDict):
     version: int
     revision: str
@@ -57,6 +71,7 @@ class ManagementSnapshot(TypedDict):
     executionProviders: NotRequired[list[str]]
     removalSupported: NotRequired[bool]
     deviceGrants: NotRequired[list[DeviceGrant]]
+    setupProfiles: NotRequired[list[SetupProfileStatus]]
 
 class ConfigureProvider(TypedDict):
     revision: str
@@ -85,6 +100,14 @@ def _device_grant(value: Any) -> bool:
             and all(isinstance(value.get(key), list) and all(isinstance(item, str) and item for item in value[key]) for key in ("providers", "workspaces"))
             and value.get("access") in ("ask", "unattended"))
 
+def _setup_profile(value: Any) -> bool:
+    def text(item: Any) -> bool:
+        return isinstance(item, str) and bool(item)
+    return (isinstance(value, dict) and text(value.get("id"))
+            and all(key not in value or text(value[key]) for key in ("name", "version", "error"))
+            and all(key not in value or (isinstance(value[key], list) and all(text(item) for item in value[key])) for key in ("skills", "rules"))
+            and ("leftOut" not in value or (isinstance(value["leftOut"], list) and all(isinstance(item, dict) and text(item.get("name")) and text(item.get("reason")) for item in value["leftOut"]))))
+
 def snapshot(value: Any, provider_id: str | None = None, removed: bool = False) -> ManagementSnapshot:
     valid = (
         isinstance(value, dict) and value.get("version") == 1
@@ -97,6 +120,7 @@ def snapshot(value: Any, provider_id: str | None = None, removed: bool = False) 
         and ("executionProviders" not in value or (isinstance(value["executionProviders"], list) and all(isinstance(p, str) and p for p in value["executionProviders"])))
         and ("providerDefinitions" not in value or (isinstance(value["providerDefinitions"], list) and len(value["providerDefinitions"]) <= 32 and all(_definition(d) for d in value["providerDefinitions"])))
         and ("deviceGrants" not in value or (isinstance(value["deviceGrants"], list) and len(value["deviceGrants"]) <= 100 and all(_device_grant(g) for g in value["deviceGrants"])))
+        and ("setupProfiles" not in value or (isinstance(value["setupProfiles"], list) and len(value["setupProfiles"]) <= 32 and all(_setup_profile(p) for p in value["setupProfiles"])))
     )
     if valid:
         ids = []

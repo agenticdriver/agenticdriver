@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { HostProviderConfigSchema } from "./provider-config.js";
 import { DeviceAccessSchema } from "./approval-types.js";
+import { SetupProfileStatusSchema } from "./setup-profile-types.js";
 import type { ProviderSetup } from "./setup-types.js";
 import type { ProviderRuntimes } from "./runtime-types.js";
 export {
@@ -61,6 +62,8 @@ export const ManagementSnapshotSchema = z.object({
     )
     .max(100)
     .optional(),
+  /** Checked again for every snapshot. Older hosts omit this. */
+  setupProfiles: z.array(SetupProfileStatusSchema).max(32).optional(),
 });
 export type ManagementSnapshot = z.infer<typeof ManagementSnapshotSchema>;
 export const ConfigureProviderSchema = z

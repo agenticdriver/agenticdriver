@@ -100,6 +100,8 @@ class RunRequest(_RunRequest, total=False):
     mode: Literal["restricted", "sandboxed", "device"]
     # A host-configured folder id, never a path. Optional for sandboxed, required for device.
     workspace: str
+    # A setup profile the host configured and granted. Only for sandboxed runs.
+    profile: str
     tools: list[str]
     requiredCapabilities: list[str]
     maxSteps: int
@@ -128,12 +130,22 @@ class _Result(TypedDict):
     finishReason: Literal["stop", "length"]
 
 
+class UsedSetupProfile(TypedDict):
+    id: str
+    name: str
+    version: str
+    skills: list[str]
+    # The rules file that was loaded; None when the profile has none for this agent.
+    rules: Union[str, None]
+
+
 class RunResult(_Result, total=False):
     session: SessionInfo
     output: Json
     sources: list[ContextManifest]
     artifacts: list[DraftArtifact]
     omittedArtifacts: OmittedArtifacts
+    profile: UsedSetupProfile
     retrieval: RetrievalResult
 
 

@@ -18,4 +18,6 @@ class Sandboxed(unittest.TestCase):
             self.assertFalse(valid_context_result(value, valid_timestamp), change)
         for omitted in FIXTURE["invalidOmitted"]:
             self.assertFalse(valid_context_result({**result, "omittedArtifacts": omitted}, valid_timestamp), omitted)
+        for change in FIXTURE["invalidProfiles"]:
+            self.assertFalse(valid_context_result({**result, "profile": {**result["profile"], **change}}, valid_timestamp), change)
         self.assertFalse(valid_context_result({**result, "artifacts": result["artifacts"] * 17}, valid_timestamp))

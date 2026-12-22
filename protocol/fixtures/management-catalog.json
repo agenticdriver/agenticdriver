@@ -290,5 +290,21 @@
       "workspaces": ["scratch"],
       "access": "ask"
     }
+  ],
+  "setupProfiles": [
+    {
+      "id": "brand-setup",
+      "name": "Brand setup",
+      "version": "v1.a1b2c3",
+      "skills": ["logo-rules"],
+      "rules": ["AGENTS.md", "CLAUDE.md"],
+      "leftOut": [
+        {
+          "name": "issue-tracker",
+          "reason": "AgenticDriver does not load plugins."
+        }
+      ]
+    },
+    { "id": "old-setup", "error": "hashstack.json is missing." }
   ]
 }

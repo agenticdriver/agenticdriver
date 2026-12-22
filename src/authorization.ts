@@ -29,7 +29,7 @@ const uniqueApplicationTools = (policy: {
 }) =>
   new Set(policy.applicationTools.map((tool) => tool.name)).size ===
   policy.applicationTools.length;
-/** What a paired connection can be granted. Workspace grants come only from host configuration. */
+/** What a paired connection can be granted. Workspace and profile grants come only from host configuration. */
 export const ConnectionGrantSchema = z
   .object(grant)
   .refine(uniqueApplicationTools);
@@ -38,6 +38,8 @@ export const AccessPolicySchema = z
     ...grant,
     /** Host workspace ids this caller may name; never paths. */
     workspaces: names.default([]),
+    /** Setup profile ids this caller may name. */
+    profiles: names.default([]),
   })
   .refine(uniqueApplicationTools);
 export type AccessPolicy = z.input<typeof AccessPolicySchema>;

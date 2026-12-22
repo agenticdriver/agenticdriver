@@ -645,6 +645,14 @@
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
             }
           },
+          "profiles": {
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
+            }
+          },
           "deviceAccess": { "type": "string", "enum": ["ask", "unattended"] },
           "tools": {
             "default": [],
@@ -755,6 +763,22 @@
       "additionalProperties": false
     },
     "workspaces": {
+      "maxItems": 32,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
+          },
+          "path": { "type": "string", "minLength": 1, "maxLength": 4096 }
+        },
+        "required": ["id", "path"],
+        "additionalProperties": false
+      }
+    },
+    "profiles": {
       "maxItems": 32,
       "type": "array",
       "items": {

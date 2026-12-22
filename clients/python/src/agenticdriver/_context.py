@@ -55,6 +55,11 @@ def _omitted(value):
     return (isinstance(value, dict) and type(value.get("count")) is int and value["count"] > 0
             and isinstance(value.get("names"), list) and len(value["names"]) <= 20 and all(_artifact_name(name) for name in value["names"]))
 
+def _profile(value):
+    return (isinstance(value, dict) and _id(value.get("id")) and all(_string(value.get(key), limit, False) for key, limit in (("name", 100), ("version", 128)))
+            and isinstance(value.get("skills"), list) and len(value["skills"]) <= 100 and all(_id(skill) for skill in value["skills"])
+            and "rules" in value and (value["rules"] is None or _string(value["rules"], 100, False)))
+
 def valid_context_result(value, timestamp):
     sources, artifacts = value.get("sources", []), value.get("artifacts", [])
     if not isinstance(sources, list) or len(sources) > 16 or not all(_source(source, timestamp) for source in sources):
@@ -63,6 +68,8 @@ def valid_context_result(value, timestamp):
     if len(ids) != len(sources) or not isinstance(artifacts, list) or len(artifacts) > 33:
         return False
     if "omittedArtifacts" in value and not _omitted(value["omittedArtifacts"]):
+        return False
+    if "profile" in value and not _profile(value["profile"]):
         return False
     for artifact in artifacts:
         if not isinstance(artifact, dict):

@@ -101,6 +101,16 @@ pub struct OmittedArtifacts {
     pub count: u64,
     pub names: Vec<String>,
 }
+/// What a setup profile made available to a sandboxed run.
+#[derive(Debug, Deserialize)]
+pub struct UsedSetupProfile {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub skills: Vec<String>,
+    /// The rules file that was loaded; `None` when the profile has none for this agent.
+    pub rules: Option<String>,
+}
 pub(crate) fn bounded(value: Option<&Value>, limit: usize, empty: bool) -> bool {
     value
         .and_then(Value::as_str)
@@ -218,9 +228,7 @@ fn artifact_name(value: Option<&Value>) -> bool {
     bounded(value, 512, false)
         && value.and_then(Value::as_str).is_some_and(|name| {
             !name.chars().any(|c| c < ' ' || c == '\\')
-                && name
-                    .split('/')
-                    .all(|part| !matches!(part, "" | "." | ".."))
+                && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
         })
 }
 fn artifact_media(value: Option<&Value>) -> bool {
@@ -255,6 +263,29 @@ pub(crate) fn optional_omitted<'de, D: Deserializer<'de>>(
     let value = Value::deserialize(d)?;
     if !omitted_valid(&value) {
         return Err(serde::de::Error::custom("Invalid omitted artifacts"));
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+pub(crate) fn optional_profile<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<UsedSetupProfile>, D::Error> {
+    let value = Value::deserialize(d)?;
+    let valid = id(value.get("id"))
+        && bounded(value.get("name"), 100, false)
+        && bounded(value.get("version"), 128, false)
+        && value
+            .get("skills")
+            .and_then(Value::as_array)
+            .is_some_and(|skills| {
+                skills.len() <= 100 && skills.iter().all(|skill| id(Some(skill)))
+            })
+        && value
+            .get("rules")
+            .is_some_and(|rules| rules.is_null() || bounded(Some(rules), 100, false));
+    if !valid {
+        return Err(serde::de::Error::custom("Invalid setup profile"));
     }
     serde_json::from_value(value)
         .map(Some)
@@ -374,6 +405,7 @@ mod tests {
         );
         request.mode = Some(RunMode::Sandboxed);
         request.workspace = Some("brand-brief".into());
+        request.profile = Some("brand-setup".into());
         assert_eq!(serde_json::to_value(request).unwrap(), fixture["request"]);
 
         let parse = |value: &Value| serde_json::from_value::<RunResult>(value.clone());
@@ -382,6 +414,11 @@ mod tests {
         assert_eq!(artifacts[0].encoding, None);
         assert_eq!(artifacts[1].encoding.as_deref(), Some("base64"));
         assert_eq!(result.omitted_artifacts.unwrap().count, 2);
+        let profile = result.profile.unwrap();
+        assert_eq!(
+            (profile.version.as_str(), profile.rules),
+            ("v1.a1b2c3", None)
+        );
         for change in fixture["invalidArtifacts"].as_array().unwrap() {
             let mut value = fixture["result"].clone();
             let mut artifact = value["artifacts"][0].clone();
@@ -395,6 +432,13 @@ mod tests {
             let mut value = fixture["result"].clone();
             value["omittedArtifacts"] = omitted.clone();
             assert!(parse(&value).is_err(), "{omitted}");
+        }
+        for change in fixture["invalidProfiles"].as_array().unwrap() {
+            let mut value = fixture["result"].clone();
+            for (key, field) in change.as_object().unwrap() {
+                value["profile"][key] = field.clone();
+            }
+            assert!(parse(&value).is_err(), "{change}");
         }
     }
 }

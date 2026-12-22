@@ -83,8 +83,33 @@ pub struct DeviceGrant {
     pub access: DeviceAccess,
 }
 #[derive(Clone, Serialize, Deserialize)]
+pub struct LeftOut {
+    pub name: String,
+    pub reason: String,
+}
+/// A configured setup profile's current contents, or an `error` that says why it cannot be used.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupProfileStatus {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<Vec<LeftOut>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagementSnapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup_profiles: Option<Vec<SetupProfileStatus>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_grants: Option<Vec<DeviceGrant>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -165,6 +190,10 @@ pub(crate) fn snapshot(value: Value, id: Option<&str>) -> Result<ManagementSnaps
                     .iter()
                     .any(|g| g.id.is_empty() || g.subject.is_empty())
         })
+        || parsed
+            .setup_profiles
+            .as_ref()
+            .is_some_and(|profiles| profiles.len() > 32 || profiles.iter().any(|p| p.id.is_empty()))
         || parsed
             .providers
             .iter()

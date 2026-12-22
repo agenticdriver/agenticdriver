@@ -53,6 +53,10 @@ import {
 import { SqliteJobStore } from "./sqlite-job-store.js";
 import { HostProviderConfigSchema } from "./provider-config.js";
 import { DeviceAccessSchema } from "./approval-types.js";
+import {
+  SetupProfileConfigSchema,
+  SetupProfileIdSchema,
+} from "./setup-profile-types.js";
 import { WorkspaceConfigSchema, WorkspaceIdSchema } from "./workspace.js";
 const instance = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
 export { SecretReferenceSchema, secretResolver } from "./secrets.js";
@@ -122,6 +126,8 @@ export const HostConfigSchema = z
               .optional(),
             /** Workspace ids from the host's `workspaces` list. */
             workspaces: z.array(WorkspaceIdSchema).max(32).optional(),
+            /** Setup profile ids from the host's `profiles` list. */
+            profiles: z.array(SetupProfileIdSchema).max(32).optional(),
             /** Full access to this computer. Needs `deviceMode` and at least one workspace. */
             deviceAccess: DeviceAccessSchema.optional(),
             tools: z
@@ -148,6 +154,8 @@ export const HostConfigSchema = z
     }).optional(),
     /** Host folders for sandboxed and device runs. A relative path is resolved from the config directory. */
     workspaces: z.array(WorkspaceConfigSchema).max(32).optional(),
+    /** Folders of skills and rules for sandboxed runs. A relative path is resolved from the config directory. */
+    profiles: z.array(SetupProfileConfigSchema).max(32).optional(),
     /** Allow tokens with `deviceAccess` to run agents with this user's full access. */
     deviceMode: z
       .object({ enabled: z.literal(true) })
@@ -320,6 +328,15 @@ export function validateHostConfig(input: unknown): HostConfig {
     throw new DriverError(
       "INVALID_CONFIG",
       "Workspace ids must be unique, and a token may grant only a configured workspace.",
+    );
+  const profiles = new Set(config.profiles?.map((profile) => profile.id));
+  if (
+    profiles.size !== (config.profiles?.length ?? 0) ||
+    config.tokens.some((t) => t.profiles?.some((id) => !profiles.has(id)))
+  )
+    throw new DriverError(
+      "INVALID_CONFIG",
+      "Setup profile ids must be unique, and a token may grant only a configured profile.",
     );
   if (config.tokens.some((t) => t.deviceAccess && !t.workspaces?.length))
     throw new DriverError(
@@ -536,6 +553,10 @@ export function configuredDriver(
       id: workspace.id,
       path: resolve(directory, workspace.path),
     })),
+    profiles: config.profiles?.map((profile) => ({
+      id: profile.id,
+      path: resolve(directory, profile.path),
+    })),
     deviceMode: config.deviceMode,
     applicationTools: config.applicationTools,
     sessions: config.sessions,
@@ -605,6 +626,7 @@ export async function configuredServer(
       tools: entry.tools,
       approveTools: entry.approveTools,
       workspaces: entry.workspaces,
+      profiles: entry.profiles,
       deviceAccess: entry.deviceAccess,
       applicationTools: entry.applicationTools,
       sessions: entry.sessions,

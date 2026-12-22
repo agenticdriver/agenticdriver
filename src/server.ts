@@ -81,6 +81,8 @@ export interface AccessToken {
   approveTools?: string[];
   /** Host workspace ids this token may name in a sandboxed or device run. */
   workspaces?: string[];
+  /** Setup profile ids this token may name in a sandboxed run. */
+  profiles?: string[];
   /** Full access to this computer through on-device runs. Only a static token can hold it. */
   deviceAccess?: DeviceAccess;
   applicationTools?: ApplicationToolGrant[];
@@ -463,6 +465,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
         } else if (req.url === "/v1/management" && req.method === "GET")
           json(res, 200, {
             ...(await options.management.snapshot()),
+            setupProfiles: await driver.inspectSetupProfiles(),
             executionProviders: principal.providers,
           });
         else if (
@@ -471,6 +474,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
         )
           json(res, 200, {
             ...(await options.management.configure(await readRequest(req))),
+            setupProfiles: await driver.inspectSetupProfiles(),
             executionProviders: principal.providers,
           });
         else
@@ -681,7 +685,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
               !principal.retrieval.search.includes(request.retrieval.corpus)) ||
             (request.mode === "device" && !deviceAccess) ||
             // The caller must be able to decide every native request its run can raise.
-            // A workspace grant is matched by the workspace owner.
+            // Workspace and profile grants are matched by their owners.
             ((request.mode === "sandboxed" ||
               (request.mode === "device" && deviceAccess === "ask")) &&
               NATIVE_PERMISSION_TOOLS.some(
@@ -744,6 +748,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
           .filter((grant) => grant.requiresApproval !== false)
           .map((grant) => grant.name),
         workspaces: principal.workspaces,
+        profiles: principal.profiles,
         deviceAccess,
         providers: principal.providers,
       };
@@ -1093,6 +1098,7 @@ function statusFor(code: string) {
       "UNSUPPORTED_TOOLS",
       "UNSUPPORTED_CAPABILITY",
       "UNKNOWN_WORKSPACE",
+      "UNKNOWN_PROFILE",
       "NATIVE_TOOLS_CONFLICT",
       "RESERVED_TOOL_NAME",
       "UNSUPPORTED_PROTOCOL_VERSION",

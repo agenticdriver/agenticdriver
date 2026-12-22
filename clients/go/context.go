@@ -70,6 +70,16 @@ type OmittedArtifacts struct {
 	Names []string `json:"names"`
 }
 
+// UsedSetupProfile is what a setup profile made available to a sandboxed run. Rules is the
+// rules file that was loaded, or nil when the profile has none for this agent.
+type UsedSetupProfile struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Version string   `json:"version"`
+	Skills  []string `json:"skills"`
+	Rules   *string  `json:"rules"`
+}
+
 var artifactMediaPattern = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]+$`)
 var sourceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -107,6 +117,19 @@ func omittedValid(raw json.RawMessage) bool {
 		}
 	}
 	return true
+}
+func profileValid(raw json.RawMessage) bool {
+	value, ok := object(raw)
+	var skills []json.RawMessage
+	if !ok || !matches(value["id"], sourceIDPattern) || !boundedText(value["name"], 100, false) || !boundedText(value["version"], 128, false) || json.Unmarshal(value["skills"], &skills) != nil || skills == nil || len(skills) > 100 {
+		return false
+	}
+	for _, skill := range skills {
+		if !matches(skill, sourceIDPattern) {
+			return false
+		}
+	}
+	return string(value["rules"]) == "null" || boundedText(value["rules"], 100, false)
 }
 func matches(data []byte, pattern *regexp.Regexp) bool {
 	value, ok := stringValue(data)
@@ -226,6 +249,9 @@ func contextResultValid(value wireObject) bool {
 		}
 	}
 	if raw, present := value["omittedArtifacts"]; present && !omittedValid(raw) {
+		return false
+	}
+	if raw, present := value["profile"]; present && !profileValid(raw) {
 		return false
 	}
 	if raw, present := value["artifacts"]; present {
