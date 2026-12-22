@@ -300,8 +300,14 @@
       "rules": ["AGENTS.md", "CLAUDE.md"],
       "leftOut": [
         {
-          "name": "issue-tracker",
-          "reason": "AgenticDriver does not load plugins."
+          "kind": "program",
+          "name": "ImageMagick",
+          "reason": "logo-rules needs it on the computer that runs the skill"
+        },
+        {
+          "kind": "plugin",
+          "name": "issue-tracker@market",
+          "reason": "Claude plugins aren't included"
         }
       ]
     },

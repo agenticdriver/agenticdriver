@@ -46,10 +46,7 @@ fn setup_catalog_and_native_tool_setting_roundtrip() {
     let grant = &state.device_grants.as_ref().unwrap()[0];
     assert_eq!(grant.access, DeviceAccess::Ask);
     let profiles = state.setup_profiles.as_ref().unwrap();
-    assert_eq!(
-        profiles[0].left_out.as_ref().unwrap()[0].name,
-        "issue-tracker"
-    );
+    assert_eq!(profiles[0].left_out.as_ref().unwrap()[0].kind, "program");
     assert!(profiles[1].error.is_some());
     let mut unknown = original.clone();
     unknown["deviceGrants"][0]["access"] = "always".into();

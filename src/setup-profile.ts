@@ -24,20 +24,30 @@ import {
 } from "./setup-profile-types.js";
 
 /**
- * The one owner of setup profiles: the folder format, the per-run copy and what the agent
- * is told about it. The format is documented for its writers in docs/setup-profiles.md.
+ * The one owner of setup profiles: reading the folder that hashstack writes, the per-run copy
+ * and what the agent is told about it. Another tool writes these files, so every field, path
+ * and size is checked here. docs/setup-profiles.md says what is accepted.
  */
 
+const MANIFEST = "manifest.json";
+const MAX_FILES = 2000;
+const MAX_BYTES = 32 * 1024 ** 2;
+const MAX_MANIFEST = 2 * 1024 ** 2;
+const MAX_RULES = 100_000;
+
 const { name, version, skills } = UsedSetupProfileSchema.shape;
-const names = z.array(LeftOutSchema.shape.name).max(200).default([]);
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 /** `hashstack.json`: which version is current. */
 const PointerSchema = z.object({
   formatVersion: z.literal(1),
   current: version,
+  manifestSha256: sha256,
 });
+type Pointer = z.infer<typeof PointerSchema>;
 /** `versions/<id>/manifest.json`. Fields that are not listed here are ignored. */
 const ManifestSchema = z.object({
   formatVersion: z.literal(1),
+  id: version,
   profile: name,
   files: z
     .array(
@@ -45,24 +55,19 @@ const ManifestSchema = z.object({
         path: z
           .string()
           .regex(/^(?!.*(?:^|\/)\.{0,2}(?:\/|$))[^\\\u0000-\u001f\u007f]+$/),
-        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        sha256,
+        bytes: z.number().int().nonnegative(),
         executable: z.boolean(),
       }),
     )
+    .max(MAX_FILES)
     .refine((files) => new Set(files.map((f) => f.path)).size === files.length),
   leftOut: z.array(LeftOutSchema).max(500).default([]),
-  plugins: names,
-  apps: names,
 });
-type Manifest = z.infer<typeof ManifestSchema>;
 const DescriptionSchema = z.object({
   description: z.string().trim().min(1).max(4096),
 });
 
-const MANIFEST = "manifest.json";
-const MAX_FILES = 2000;
-const MAX_BYTES = 32 * 1024 ** 2;
-const MAX_RULES = 100_000;
 /** Each agent's own rules file, by provider vendor. No other file stands in for it. */
 const rulesFiles: Record<string, string> = {
   codex: "AGENTS.md",
@@ -90,7 +95,7 @@ async function regularFile(path: string, limit: number, label: string) {
     if (info.size > limit) throw new Problem(`${label} is too large.`);
     const data = await file.readFile();
     if (data.length > limit) throw new Problem(`${label} is too large.`);
-    return { data, executable: (info.mode & 0o100) !== 0 };
+    return data;
   } finally {
     await file.close();
   }
@@ -122,10 +127,13 @@ interface Contents {
   leftOut: NonNullable<SetupProfileStatus["leftOut"]>;
 }
 
-/** Copy one version to `target`, then check the copy against its manifest. */
+const digest = (data: Buffer) =>
+  createHash("sha256").update(data).digest("hex");
+
+/** Copy one version to `target`, checking every file against the manifest. */
 async function copyVersion(
   profile: string,
-  id: string,
+  { current: id, manifestSha256 }: Pointer,
   target: string,
 ): Promise<Contents> {
   const source = join(profile, "versions", id);
@@ -135,9 +143,19 @@ async function copyVersion(
   ] as const)
     if (!(await lstat(path).catch(() => undefined))?.isDirectory())
       throw new Problem(`${label} is missing or is not a folder.`);
+  const manifestData = await regularFile(
+    join(source, MANIFEST),
+    MAX_MANIFEST,
+    MANIFEST,
+  );
+  if (digest(manifestData) !== manifestSha256)
+    throw new Problem(`${MANIFEST} is not the one hashstack.json names.`);
+  const manifest = json(manifestData, ManifestSchema, MANIFEST);
+  if (manifest.id !== id)
+    throw new Problem(`${MANIFEST} is for another version.`);
+  const listed = new Map(manifest.files.map((file) => [file.path, file]));
 
-  const copied = new Map<string, { sha256: string; executable: boolean }>();
-  let manifestData: Buffer | undefined;
+  const copied = new Set<string>();
   let budget = MAX_BYTES;
   const pending = [""];
   for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
@@ -149,45 +167,29 @@ async function copyVersion(
     });
     for (const entry of entries) {
       const path = at ? `${at}/${entry.name}` : entry.name;
+      if (path === MANIFEST) continue;
       if (entry.isDirectory()) {
         pending.push(path);
         continue;
       }
       if (!entry.isFile())
         throw new Problem(`${quoted(path)} is a link or a special file.`);
-      if (copied.size > MAX_FILES)
-        throw new Problem(`It has more than ${MAX_FILES} files.`);
-      const { data, executable } = await regularFile(
-        join(source, path),
-        budget,
-        quoted(path),
-      );
+      const file = listed.get(path);
+      if (!file) throw new Problem(`${quoted(path)} is not in the manifest.`);
+      const data = await regularFile(join(source, path), budget, quoted(path));
       budget -= data.length;
+      if (data.length !== file.bytes || digest(data) !== file.sha256)
+        throw new Problem(`${quoted(path)} was changed.`);
+      // The disk's own execute bit means nothing: some drives set it on every file.
       await writeFile(join(target, path), data, {
         flag: "wx",
-        mode: executable ? 0o500 : 0o400,
+        mode: file.executable ? 0o500 : 0o400,
       });
-      if (path === MANIFEST) manifestData = data;
-      copied.set(path, {
-        sha256: createHash("sha256").update(data).digest("hex"),
-        executable,
-      });
+      copied.add(path);
     }
   }
-  if (!manifestData) throw new Problem(`${MANIFEST} is missing.`);
-  copied.delete(MANIFEST);
-  const manifest: Manifest = json(manifestData, ManifestSchema, MANIFEST);
-  for (const file of manifest.files) {
-    const found = copied.get(file.path);
-    if (!found) throw new Problem(`${quoted(file.path)} is missing.`);
-    if (found.sha256 !== file.sha256 || found.executable !== file.executable)
-      throw new Problem(`${quoted(file.path)} was changed.`);
-  }
-  if (copied.size !== manifest.files.length) {
-    const listed = new Set(manifest.files.map((file) => file.path));
-    const extra = [...copied.keys()].find((path) => !listed.has(path))!;
-    throw new Problem(`${quoted(extra)} is not in the manifest.`);
-  }
+  const absent = manifest.files.find((file) => !copied.has(file.path));
+  if (absent) throw new Problem(`${quoted(absent.path)} is missing.`);
 
   // From here on, only the copy is read.
   const text = async (path: string) => {
@@ -200,7 +202,7 @@ async function copyVersion(
     }
   };
   const folders = new Set<string>();
-  for (const path of copied.keys()) {
+  for (const path of copied) {
     const [top, folder, ...rest] = path.split("/");
     if (top !== "skills") continue;
     if (!rest.length || !skills.element.safeParse(folder).success)
@@ -209,7 +211,7 @@ async function copyVersion(
   }
   if (!skills.safeParse([...folders]).success)
     throw new Problem("It has too many skills.");
-  const listed: Contents["skills"] = [];
+  const found: Contents["skills"] = [];
   for (const folder of [...folders].sort()) {
     const path = `skills/${folder}/SKILL.md`;
     if (!copied.has(path)) throw new Problem(`${quoted(path)} is missing.`);
@@ -225,7 +227,7 @@ async function copyVersion(
     const parsed = DescriptionSchema.safeParse(fields);
     if (!parsed.success)
       throw new Problem(`${quoted(path)} has no usable description.`);
-    listed.push({
+    found.push({
       name: folder,
       description: parsed.data.description.replace(/\s+/g, " "),
     });
@@ -241,17 +243,9 @@ async function copyVersion(
   return {
     name: manifest.profile,
     version: id,
-    skills: listed,
+    skills: found,
     rules,
-    leftOut: [
-      ...manifest.leftOut,
-      ...(["plugins", "apps"] as const).flatMap((kind) =>
-        manifest[kind].map((name) => ({
-          name,
-          reason: `AgenticDriver does not load ${kind}.`,
-        })),
-      ),
-    ],
+    leftOut: manifest.leftOut,
   };
 }
 
@@ -259,25 +253,25 @@ async function copyVersion(
 async function copyCurrent(path: string) {
   const current = async () => {
     const label = "hashstack.json";
-    const { data } = await regularFile(join(path, label), 65_536, label);
-    return json(data, PointerSchema, label).current;
+    const data = await regularFile(join(path, label), 65_536, label);
+    return json(data, PointerSchema, label);
   };
-  const attempt = async (id: string) => {
+  const attempt = async (pointer: Pointer) => {
     const folder = await freshFolder();
     try {
-      return { folder, contents: await copyVersion(path, id, folder) };
+      return { folder, contents: await copyVersion(path, pointer, folder) };
     } catch (error) {
       await removeFolder(folder);
       throw error;
     }
   };
-  const id = await current();
+  const pointer = await current();
   try {
-    return await attempt(id);
+    return await attempt(pointer);
   } catch (error) {
     // The version may have been replaced and removed while it was copied.
     const next = await current();
-    if (next === id) throw error;
+    if (next.current === pointer.current) throw error;
     return attempt(next);
   }
 }

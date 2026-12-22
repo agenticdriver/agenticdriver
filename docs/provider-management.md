@@ -55,7 +55,7 @@ configuration file can change them.
 
 When the host has [setup profiles](setup-profiles.md), the snapshot has `setupProfiles`. Each
 entry has the `id` and either the current `name`, `version`, `skills`, `rules` (every rules
-file present) and `leftOut` (`name` and `reason`), or an `error` that says why no run can use
+file present) and `leftOut` (`kind`, `name` and `reason`), or an `error` that says why no run can use
 it. The host checks the folders again for every snapshot. The panel lists them; only the
 host's configuration file can add or remove one.
 

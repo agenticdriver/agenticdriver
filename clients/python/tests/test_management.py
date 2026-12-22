@@ -19,8 +19,8 @@ class Management(unittest.TestCase):
         self.assertEqual(state["deviceGrants"][0]["access"], "ask")
         for access in ["always", None]:
             with self.assertRaises(DriverError): snapshot({**fixture, "deviceGrants": [{**fixture["deviceGrants"][0], "access": access}]})
-        self.assertEqual(state["setupProfiles"][0]["leftOut"][0]["name"], "issue-tracker")
-        for change in [{"id": ""}, {"skills": "logo-rules"}, {"leftOut": [{"name": "x"}]}]:
+        self.assertEqual(state["setupProfiles"][0]["leftOut"][0]["kind"], "program")
+        for change in [{"id": ""}, {"skills": "logo-rules"}, {"leftOut": [{"name": "x", "reason": "y"}]}]:
             with self.assertRaises(DriverError): snapshot({**fixture, "setupProfiles": [{**fixture["setupProfiles"][0], **change}]})
 
     def test_mismatched_or_malformed_snapshots_fail(self):

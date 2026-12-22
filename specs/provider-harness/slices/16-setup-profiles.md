@@ -9,17 +9,24 @@ Each account has its own private folder, so personal skills and rules differ per
 AgenticDriver therefore turns them off in every mode. The user wants chosen setups, managed by hashstack, that stay the same
 when switching accounts (2026-12-22).
 
-## The folder (agreed with hashstack; not final until it sends a real example)
+## The folder (hashstack's format 1)
 ```
 <path>/
-  hashstack.json          formatVersion, current version id; replaced last, in one rename
+  hashstack.json          formatVersion, current version id, manifestSha256; replaced last, in one rename
   versions/<id>/
     skills/<name>/SKILL.md, plus the skill's other files
     rules/CLAUDE.md, AGENTS.md, GEMINI.md   (those the profile has)
-    manifest.json         formatVersion, profile, sources, a hash per file, what was left out
+    manifest.json         formatVersion, id, profile, skills, rules, files, leftOut
 ```
 Nothing requires hashstack itself: any folder in this format works. It may contain other
-files. Plugins and connected apps, if listed, are ignored and reported.
+files. hashstack owns the format; [setup profiles](../../../docs/setup-profiles.md) says what
+our reader requires of it. As its author asked:
+- Check `manifestSha256` before trusting `manifest.json`.
+- Set the execute bit on the copy from the manifest; never compare it with the disk.
+- Ignore unknown fields within format 1; refuse only an unknown `formatVersion`. A file inside
+  the version that the manifest does not list is still refused.
+- `leftOut[].kind` is `skill`, `manual`, `program`, `connector`, `plugin` or `import`. A
+  `program` is something a skill needs on the host: show it, never install it or fail the run.
 
 ## Seam
 - Host config `profiles: [{ id, path }]`; a caller's grant lists profile ids; `RunRequest.profile`
@@ -52,4 +59,4 @@ files. Plugins and connected apps, if listed, are ignored and reported.
 - **Does it help?** The Fernhill logo brief with and without a design skill, several times
   each, compared without knowing which is which. Report it honestly if there is no gain.
 - Restricted regressions. Four clients. Panel gate as in the README.
-- When hashstack sends its example folder, read it unchanged.
+- Read hashstack's example folder unchanged.

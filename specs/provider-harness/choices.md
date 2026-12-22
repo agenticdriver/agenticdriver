@@ -522,7 +522,11 @@ Codex 0.157.0 and 0.179.0, then run on Prometheus
   needed; two names for one skill would need a rule for which wins.
 - **`yaml` is a new dependency** (ISC, none of its own). Descriptions in real skills use
   quotes, colons and folded blocks; a hand-written subset would misread some silently.
-- **The copy is checked, not the source**, so nothing can change between check and use.
+- **hashstack owns the folder format**; we take its format 1 as it is and check it as another
+  tool's data. Its `skills` and `rules` lists are not read: the checked files already say it,
+  and a second source could disagree.
+- **Each file is hashed from the bytes that are then written to the copy**, so nothing can
+  change between check and use.
 - **A workspace may not contain a profile or lie in one.** The agent could otherwise rewrite
   the skills of every later run, with matching hashes.
 - **The panel checks a profile as a run does**, by copying it. A cheaper check could call a

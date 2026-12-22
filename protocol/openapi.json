@@ -2970,20 +2970,26 @@
                   "items": {
                     "type": "object",
                     "properties": {
+                      "kind": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 50,
+                        "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+                      },
                       "name": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 200,
+                        "maxLength": 1000,
                         "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                       },
                       "reason": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 500,
+                        "maxLength": 2000,
                         "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                       }
                     },
-                    "required": ["name", "reason"]
+                    "required": ["kind", "name", "reason"]
                   }
                 },
                 "error": { "type": "string", "minLength": 1, "maxLength": 2000 }

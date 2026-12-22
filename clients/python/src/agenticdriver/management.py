@@ -49,6 +49,7 @@ class DeviceGrant(TypedDict):
     access: Literal["ask", "unattended"]
 
 class LeftOut(TypedDict):
+    kind: str  # "program" names something a skill needs on the host. More kinds may come.
     name: str
     reason: str
 
@@ -106,7 +107,7 @@ def _setup_profile(value: Any) -> bool:
     return (isinstance(value, dict) and text(value.get("id"))
             and all(key not in value or text(value[key]) for key in ("name", "version", "error"))
             and all(key not in value or (isinstance(value[key], list) and all(text(item) for item in value[key])) for key in ("skills", "rules"))
-            and ("leftOut" not in value or (isinstance(value["leftOut"], list) and all(isinstance(item, dict) and text(item.get("name")) and text(item.get("reason")) for item in value["leftOut"]))))
+            and ("leftOut" not in value or (isinstance(value["leftOut"], list) and all(isinstance(item, dict) and all(text(item.get(key)) for key in ("kind", "name", "reason")) for item in value["leftOut"]))))
 
 def snapshot(value: Any, provider_id: str | None = None, removed: bool = False) -> ManagementSnapshot:
     valid = (

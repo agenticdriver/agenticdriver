@@ -82,8 +82,11 @@ pub struct DeviceGrant {
     pub workspaces: Vec<String>,
     pub access: DeviceAccess,
 }
+/// Something the profile's author chose that is not in it.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LeftOut {
+    /// `program` names something a skill needs on the host. More kinds may come.
+    pub kind: String,
     pub name: String,
     pub reason: String,
 }

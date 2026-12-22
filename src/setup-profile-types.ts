@@ -29,7 +29,13 @@ export const UsedSetupProfileSchema = z.object({
   rules: line(100).nullable(),
 });
 export type UsedSetupProfile = z.infer<typeof UsedSetupProfileSchema>;
-export const LeftOutSchema = z.object({ name: line(200), reason: line(500) });
+/** Something the profile's author chose that is not in the folder, and why. */
+export const LeftOutSchema = z.object({
+  /** `skill`, `manual`, `program`, `connector`, `plugin`, `import`, or a later one. */
+  kind: line(50),
+  name: line(1000),
+  reason: line(2000),
+});
 /** For the host's owner: a configured profile's current contents, or why it cannot be used. */
 export const SetupProfileStatusSchema = z.object({
   id: details.id,

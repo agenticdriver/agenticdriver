@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import {
-  chmod,
   cp,
   mkdir,
   mkdtemp,
@@ -45,7 +44,10 @@ const copies = async () =>
 const skill = (description: string, extra = "") =>
   `---\nname: logo-design\ndescription: ${description}\n${extra}---\n\n# Logo design\n\nStart from one idea.\n`;
 const script = "#!/bin/sh\necho checked\n";
-/** A version as its writer sees it: path to text. Scripts are executable. */
+/**
+ * A version as its writer sees it: path to text. The manifest calls scripts executable. The
+ * disk never does, as on a drive that keeps no such bit.
+ */
 const version = {
   "skills/logo-design/SKILL.md": skill(
     ">-\n  Plan a logo\n  before drawing it.",
@@ -55,6 +57,14 @@ const version = {
   "rules/AGENTS.md": "Use British spelling. See @house-style.md.\n",
   "rules/GEMINI.md": "For Gemini.\n",
 };
+const leftOut = [
+  {
+    kind: "program",
+    name: "ImageMagick",
+    reason: "logo-design needs it on the computer that runs the skill",
+  },
+  { kind: "later", name: "figma", reason: "Not included." },
+];
 const sha256 = (data: string) =>
   createHash("sha256").update(data).digest("hex");
 
@@ -76,20 +86,20 @@ async function write(
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), text);
-    if (path.endsWith(".sh")) await chmod(join(root, path), 0o755);
   }
   const manifest = {
     formatVersion: 1,
+    id,
+    created: "2026-12-22T15:41:10.770Z",
     profile: "Logo design",
-    sources: [{ name: "ignored", url: "https://example.com" }],
     files: Object.entries(files).map(([path, text]) => ({
       path,
       sha256: sha256(text),
+      bytes: Buffer.byteLength(text),
       executable: path.endsWith(".sh"),
     })),
-    leftOut: [{ name: "code-review", reason: "Turned off." }],
-    plugins: ["figma"],
-    apps: ["notion"],
+    leftOut,
+    addedLater: { any: "thing" },
     ...extra,
   };
   await writeFile(join(root, "manifest.json"), JSON.stringify(manifest));
@@ -97,10 +107,21 @@ async function write(
 }
 /** Make a version current as hashstack does: one rename. */
 async function publish(profile: string, id: string, extra: object = {}) {
+  const manifest = await readFile(
+    join(profile, "versions", id, "manifest.json"),
+    "utf8",
+  ).catch(() => "");
   const next = join(profile, "hashstack.json.new");
   await writeFile(
     next,
-    JSON.stringify({ formatVersion: 1, current: id, ...extra }),
+    JSON.stringify({
+      formatVersion: 1,
+      madeBy: "hashstack",
+      current: id,
+      previous: null,
+      manifestSha256: sha256(manifest),
+      ...extra,
+    }),
   );
   await rename(next, join(profile, "hashstack.json"));
 }
@@ -163,14 +184,17 @@ test("a damaged or unknown profile is refused whole, naming the file", async (t)
   const manifest = JSON.parse(
     await readFile(join(v1, "manifest.json"), "utf8"),
   ) as { files: { path: string }[] };
-  const rewrite = (change: object) =>
-    writeFile(
+  const rewrite = async (change: object) => {
+    await writeFile(
       join(v1, "manifest.json"),
       JSON.stringify({ ...manifest, ...change }),
     );
+    await publish(path, "v1");
+  };
   const only = async (files: Record<string, string>, extra: object = {}) => {
     await removeFolder(v1);
     await write(path, "v1", files, extra);
+    await publish(path, "v1");
   };
   const file = "skills/logo-design/SKILL.md";
   const remove = (name: string) => rename(join(v1, name), join(pristine, "x"));
@@ -187,9 +211,28 @@ test("a damaged or unknown profile is refused whole, naming the file", async (t)
       /SKILL\.md" was changed/,
     ],
     [
-      "changed execute bit",
-      () => chmod(join(v1, file), 0o755),
-      /SKILL\.md" was changed/,
+      "changed manifest",
+      () =>
+        writeFile(join(v1, "manifest.json"), JSON.stringify(manifest) + " "),
+      /manifest\.json is not the one hashstack\.json names/,
+    ],
+    [
+      "manifest of another version",
+      () => rewrite({ id: "v2" }),
+      /manifest\.json is for another version/,
+    ],
+    [
+      "wrong size",
+      () =>
+        rewrite({
+          files: manifest.files.map((entry) => ({ ...entry, bytes: 1 })),
+        }),
+      /was changed/,
+    ],
+    [
+      "no manifest hash",
+      () => publish(path, "v1", { manifestSha256: undefined }),
+      /hashstack\.json does not match the format at manifestSha256/,
     ],
     [
       "link to a file",
@@ -287,7 +330,7 @@ test("a damaged or unknown profile is refused whole, naming the file", async (t)
             Array.from({ length: 2001 }, (_, i) => [`assets/${i}`, ""]),
           ),
         ),
-      /more than 2000 files/,
+      /does not match the format at files/,
     ],
     [
       "too large",
@@ -348,7 +391,6 @@ test("a version replaced and removed while it is copied is read again once", asy
   const opened = await opening;
   assert.equal(opened.used.version, "v2");
   assert.deepEqual((await readdir(dirname(opened.skills!))).sort(), [
-    "manifest.json",
     "rules",
     "skills",
   ]);
@@ -553,11 +595,7 @@ test("the host's owner sees what each profile holds and leaves out", async (t) =
       version: "v1",
       skills: ["logo-design"],
       rules: ["AGENTS.md", "GEMINI.md"],
-      leftOut: [
-        { name: "code-review", reason: "Turned off." },
-        { name: "figma", reason: "AgenticDriver does not load plugins." },
-        { name: "notion", reason: "AgenticDriver does not load apps." },
-      ],
+      leftOut,
     },
     { id: "gone", error: "hashstack.json is missing." },
   ]);

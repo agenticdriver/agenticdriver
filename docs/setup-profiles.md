@@ -80,7 +80,8 @@ make the agent do bad work in the run's folder, so read a skill before you add i
 
 ## The folder
 
-hashstack can write it, but any folder in this format works.
+hashstack writes it: `hashstack folder add <path> --profile <name>`. Nothing here needs
+hashstack itself; any folder in this format works.
 
 ```text
 <path>/
@@ -94,7 +95,13 @@ hashstack can write it, but any folder in this format works.
 `hashstack.json` names the current version:
 
 ```json
-{ "formatVersion": 1, "current": "2026-12-22-a1b2c3" }
+{
+  "formatVersion": 1,
+  "madeBy": "hashstack",
+  "current": "2026-12-22T15-41-06-868Z",
+  "previous": null,
+  "manifestSha256": "…64 lowercase hex characters…"
+}
 ```
 
 `manifest.json` describes that version:
@@ -102,61 +109,76 @@ hashstack can write it, but any folder in this format works.
 ```json
 {
   "formatVersion": 1,
-  "profile": "Logo design",
-  "files": [
+  "id": "2026-12-22T15-41-06-868Z",
+  "created": "2026-12-22T15:41:10.770Z",
+  "profile": "logo-design",
+  "skills": [
     {
-      "path": "rules/AGENTS.md",
-      "sha256": "…64 lowercase hex characters…",
-      "executable": false
-    },
+      "ref": "logos:logo-design",
+      "name": "logo-design",
+      "folder": "logo-design",
+      "repo": "example/logos",
+      "commit": "…"
+    }
+  ],
+  "rules": [{ "agent": "codex", "file": "rules/AGENTS.md" }],
+  "leftOut": [
+    {
+      "kind": "program",
+      "name": "ImageMagick",
+      "reason": "logos needs it on the computer that runs the skill"
+    }
+  ],
+  "files": [
     {
       "path": "skills/logo-design/SKILL.md",
       "sha256": "…",
+      "bytes": 5120,
       "executable": false
-    },
-    {
-      "path": "skills/logo-design/scripts/check.py",
-      "sha256": "…",
-      "executable": true
     }
-  ],
-  "leftOut": [
-    { "name": "code-review", "reason": "Turned off in this profile." }
-  ],
-  "plugins": ["figma"],
-  "apps": ["notion"]
+  ]
 }
 ```
 
-| Field                 |          | Rule                                                                     |
-| --------------------- | -------- | ------------------------------------------------------------------------ |
-| `formatVersion`       | required | exactly `1`, in both files                                               |
-| `current`             | required | letters, digits, `.`, `_`, `-`; starts with a letter or digit; up to 128 |
-| `profile`             | required | display name, 1 to 100 characters on one line                            |
-| `files`               | required | **every** file of the version except `manifest.json`, each once          |
-| `files[].path`        | required | relative, `/` between parts, no `.`, `..` or empty part, no `\`          |
-| `files[].sha256`      | required | SHA-256 of the file's bytes                                              |
-| `files[].executable`  | required | whether the owner's execute bit is set                                   |
-| `leftOut[]`           | optional | `name` and `reason`, shown to the host's owner                           |
-| `plugins[]`, `apps[]` | optional | names; never loaded, shown as left out                                   |
+What AgenticDriver reads, and requires:
 
-Other fields, such as `sources`, are allowed and ignored. So are other files and folders
-beside `hashstack.json` and in `versions/`; inside the current version every file counts.
+| File             | Field                | Rule                                                                              |
+| ---------------- | -------------------- | --------------------------------------------------------------------------------- |
+| both             | `formatVersion`      | exactly `1`                                                                       |
+| `hashstack.json` | `current`            | letters, digits, `.`, `_`, `-`; starts with a letter or digit; up to 128          |
+|                  | `manifestSha256`     | SHA-256 of the bytes of that version's `manifest.json`                            |
+| `manifest.json`  | `id`                 | the same as `current`                                                             |
+|                  | `profile`            | the name to show, 1 to 100 characters on one line                                 |
+|                  | `files`              | **every** file of the version except `manifest.json`, each once                   |
+|                  | `files[].path`       | relative, `/` between parts, no `.`, `..` or empty part, no `\`                   |
+|                  | `files[].sha256`     | SHA-256 of the file's bytes                                                       |
+|                  | `files[].bytes`      | the file's size                                                                   |
+|                  | `files[].executable` | whether the agent gets the file as a program; the disk's own bit is not looked at |
+|                  | `leftOut[]`          | optional: `kind`, `name` and `reason`, shown to the host's owner                  |
+
+**Every other field is ignored**, `skills` and `rules` among them: what loads is what lies in
+the version's `skills/` and `rules/` folders. Other files beside `hashstack.json` and other
+versions are ignored too. Inside the current version every file counts.
 
 - A skill's folder name is its name: letters, digits, `.`, `_`, `-`, up to 64. `skills/`
   holds nothing but such folders, each with a `SKILL.md`.
 - `SKILL.md` starts with YAML between two `---` lines, with a `description` of 1 to 4,096
   characters.
-- Limits: 2,000 files, 32 MiB in total, 100 skills, and 100,000 bytes for a rules file.
+- Limits: 2,000 files, 32 MiB in total, 2 MiB for `manifest.json`, 100 skills, 500 things left
+  out, and 100,000 bytes for a rules file.
 
-**To change a profile**, write a complete new folder in `versions/`, then replace
-`hashstack.json` with one rename. Never change a version in place. Keep the previous version
+A `leftOut` entry never stops a run. The kind `program` names something that a skill needs on
+the host. The panel shows it; **AgenticDriver does not install it**. Install it where the
+sandbox can see it, below `/usr`.
+
+**To change a profile** without hashstack, write a complete new folder in `versions/`, then
+replace `hashstack.json` with one rename. Never change a version in place. Keep the previous version
 for a while: a run that is copying it when it disappears starts again once with the new one.
 
 ## What is checked
 
-For each run the host copies the current version to a private folder, checks the copy
-against its manifest, and uses only the copy. A later change does not reach a run that has
+For each run the host reads `hashstack.json` once, checks `manifest.json` against its hash,
+copies the version to a private folder while checking every file, and uses only the copy. A later change does not reach a run that has
 started. The copy is deleted afterwards.
 
 The run fails with `SETUP_PROFILE_INVALID` before the agent starts when a file is missing,

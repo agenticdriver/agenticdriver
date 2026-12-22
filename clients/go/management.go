@@ -56,7 +56,11 @@ type DeviceGrant struct {
 	Workspaces []string `json:"workspaces"`
 	Access     string   `json:"access"`
 }
+
+// LeftOut is something the profile's author chose that is not in it. The kind "program" names
+// something a skill needs on the host. More kinds may come.
 type LeftOut struct {
+	Kind   string `json:"kind"`
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
 }
