@@ -68,6 +68,8 @@ import {
   ContextManifestSchema,
   validContextResult,
   DraftArtifactSchema,
+  MAX_RETURNED_FILES,
+  OmittedArtifactsSchema,
   ContextMediaTypeSchema,
 } from "./context-types.js";
 export type * from "./context-types.js";
@@ -173,7 +175,11 @@ const resultSchema = z
     steps: z.number().int().positive(),
     finishReason: z.enum(["stop", "length"]),
     sources: z.array(ContextManifestSchema).max(16).optional(),
-    artifacts: z.array(DraftArtifactSchema).max(1).optional(),
+    artifacts: z
+      .array(DraftArtifactSchema)
+      .max(MAX_RETURNED_FILES + 1)
+      .optional(),
+    omittedArtifacts: OmittedArtifactsSchema.optional(),
     retrieval: RetrievalResultSchema.optional(),
   })
   .refine(validContextResult)

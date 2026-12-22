@@ -16,7 +16,7 @@ export async function* withProgress<T, E>(
   abort: (error: DriverError) => void,
   event: (payload: EventPayload) => E,
   diagnostic?: DiagnosticScope,
-  /** Workspace runs only: approvals raised while the operation is still running. */
+  /** Sandboxed runs only: approvals raised while the operation is still running. */
   permission?: (
     call: ToolCall,
     emit: (payload: EventPayload) => void,

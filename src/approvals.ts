@@ -352,7 +352,7 @@ export function nativePermissionRelay(options: NativePermissionRelayOptions) {
     } else if (!policy)
       throw new DriverError(
         "APPROVAL_REQUIRED",
-        "A workspace run needs an interactive approval policy or a host approval callback.",
+        "A sandboxed run needs an interactive approval policy or a host approval callback.",
       );
     if (!policy) return "approve";
     let pending: ReturnType<ApprovalManager["request"]>;

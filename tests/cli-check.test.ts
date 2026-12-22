@@ -23,7 +23,7 @@ import {
 import {
   declaredTools,
   restrictions,
-  workspaceControls,
+  sandboxedControls,
 } from "../src/providers/codex-controls.js";
 import { codexAppServer } from "../src/providers/codex-app-server.js";
 import { codexCliFailure } from "../src/providers/codex-cli-errors.js";
@@ -215,12 +215,13 @@ test("Codex's declared tools include namespaced, nested and nameless hosted ones
   );
 });
 
-test("restricted Codex runs exclude native tools; workspace runs keep them", () => {
+test("restricted Codex runs exclude native tools; sandboxed runs keep them", () => {
+  const sandboxed = sandboxedControls("/home/user/.codex");
   const exclusion = 'features.code_mode.excluded_tool_namespaces=["functions"]';
   assert.ok(restrictions.includes(exclusion));
   assert.ok(restrictions.includes("features.shell_tool=false"));
-  assert.ok(!workspaceControls.includes(exclusion));
-  assert.ok(!workspaceControls.includes("features.shell_tool=false"));
+  assert.ok(!sandboxed.includes(exclusion));
+  assert.ok(!sandboxed.includes("features.shell_tool=false"));
 });
 
 test("only Codex's own too-old diagnostic asks for an upgrade", () => {

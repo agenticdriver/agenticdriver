@@ -29,6 +29,13 @@ import {
   type ApprovalDecision,
   type ApprovalResolution,
 } from "./approval-types.js";
+import {
+  changedFiles,
+  checkSandbox,
+  folderState,
+  freshFolder,
+  removeFolder,
+} from "./sandbox.js";
 import { Workspaces, type WorkspaceConfig } from "./workspace.js";
 import {
   ingestDocument,
@@ -109,7 +116,7 @@ export interface DriverOptions {
   retrieval?: RetrievalService;
   ingestion?: IngestionOptions;
   approvals?: ApprovalOptions;
-  /** Host folders a workspace run may name by id. Paths are absolute and host-only. */
+  /** Host folders a sandboxed run may name by id. Paths are absolute and host-only. */
   workspaces?: WorkspaceConfig[];
   applicationTools?: ApplicationToolOptions;
   approve?: (
@@ -556,24 +563,29 @@ export class AgenticDriver {
       throw new DriverError("INVALID_REQUEST", "Tool names must be unique.");
     this.selectedTools(request);
     this.approvals.validate(request.approvals);
-    if (request.workspace) {
-      if (provider.info.capabilities.workspace !== true)
+    if (request.workspace && request.mode !== "sandboxed")
+      throw new DriverError(
+        "INVALID_REQUEST",
+        'A workspace is the folder of a sandboxed run. Set mode: "sandboxed".',
+      );
+    if (request.mode === "sandboxed") {
+      if (provider.info.capabilities.sandboxed !== true)
         throw new DriverError(
           "UNSUPPORTED_CAPABILITY",
-          "This provider adapter does not support workspace runs.",
+          "This provider adapter does not support sandboxed runs.",
         );
       if (request.tools?.length || request.applicationTools)
         throw new DriverError(
-          "WORKSPACE_TOOLS_CONFLICT",
-          "A workspace run cannot also select tools or application tools.",
+          "SANDBOX_TOOLS_CONFLICT",
+          "A sandboxed run cannot also select tools or application tools.",
         );
       // Fail closed: every native permission request must reach a decision maker.
       if (!request.approvals && !this.options.approve)
         throw new DriverError(
           "APPROVAL_REQUIRED",
-          "A workspace run needs an interactive approval policy or a host approval callback.",
+          "A sandboxed run needs an interactive approval policy or a host approval callback.",
         );
-      if (!this.workspaces.has(request.workspace))
+      if (request.workspace && !this.workspaces.has(request.workspace))
         throw new DriverError(
           "UNKNOWN_WORKSPACE",
           "The workspace is not configured or not granted to this caller.",
@@ -766,8 +778,10 @@ export class AgenticDriver {
         "INVALID_RUN_ID",
         "A trusted run identity must be a UUID.",
       );
-    // Resolve and match the grant before any operation is claimed, so a refusal
-    // never leaves an uncertain record.
+    // Check the sandbox, and resolve and match the grant, before any operation is
+    // claimed, so a refusal never leaves an uncertain record.
+    if (request.mode === "sandboxed")
+      await checkSandbox(options.signal ?? new AbortController().signal);
     const workspaceRoot = request.workspace
       ? await this.workspaces.root(request.workspace, options.workspaces)
       : undefined;
@@ -1022,9 +1036,11 @@ export class AgenticDriver {
     let admission: AdmissionTicket | undefined;
     let status: UsageRecord["status"] = "cancelled";
     let toolOutcomePending = false;
-    // In-folder writes happen without asking, so a workspace run is uncertain once it is
-    // handed to the provider. This over-reports a provider that fails before starting.
+    // In-folder writes happen without asking, so a run in a host folder is uncertain once
+    // it is handed to the provider. A fresh folder leaves nothing behind. This over-reports a provider that fails before starting.
     let workspaceDispatched = false;
+    let folder: { root: string; before: Map<string, string> } | undefined;
+    let temporaryFolder: string | undefined;
     let resolved: Awaited<ReturnType<typeof resolveContext>> | undefined;
     let retrieval: RetrievalResult | undefined;
     const event = (payload: EventPayload): RunEvent => ({
@@ -1191,6 +1207,11 @@ export class AgenticDriver {
           meter,
           maxOutputTokens,
         );
+        // Sandboxed runs have no application tools, so this happens in one step.
+        if (request.mode === "sandboxed") {
+          const root = workspaceRoot ?? (temporaryFolder = await freshFolder());
+          folder = { root, before: await folderState(root) };
+        }
         const { value: turn, streamed } = yield* withProgress(
           (providerContext) => {
             session?.started();
@@ -1216,9 +1237,7 @@ export class AgenticDriver {
                       ),
                     }
                   : undefined,
-                ...(workspaceRoot
-                  ? { workspace: { root: workspaceRoot } }
-                  : {}),
+                ...(folder ? { sandbox: { root: folder.root } } : {}),
               },
               providerContext,
             );
@@ -1228,7 +1247,7 @@ export class AgenticDriver {
           (error) => controller.abort(error),
           event,
           diagnostic?.stage("provider"),
-          workspaceRoot
+          folder
             ? nativePermissionRelay({
                 approvals: this.approvals,
                 approve: this.options.approve,
@@ -1277,16 +1296,22 @@ export class AgenticDriver {
               retrieval,
               context,
             );
-          const artifacts = request.outputArtifact
-            ? [
-                draftArtifact(
-                  request.outputArtifact,
-                  turn.text,
-                  output,
-                  resolved?.sources ?? [],
-                ),
-              ]
+          const files = folder
+            ? await changedFiles(folder.root, folder.before)
             : undefined;
+          const artifacts = [
+            ...(request.outputArtifact
+              ? [
+                  draftArtifact(
+                    request.outputArtifact,
+                    turn.text,
+                    output,
+                    resolved?.sources ?? [],
+                  ),
+                ]
+              : []),
+            ...(files?.artifacts ?? []),
+          ];
           const continuation = session?.commit(
             [
               ...messages,
@@ -1309,7 +1334,8 @@ export class AgenticDriver {
               steps: step,
               finishReason: turn.finishReason ?? "stop",
               ...(resolved ? { sources: resolved.sources } : {}),
-              ...(artifacts ? { artifacts } : {}),
+              ...(artifacts.length ? { artifacts } : {}),
+              ...(files?.omitted ? { omittedArtifacts: files.omitted } : {}),
               ...(retrieval ? { retrieval } : {}),
             },
           });
@@ -1534,7 +1560,7 @@ export class AgenticDriver {
         : workspaceDispatched
           ? new DriverError(
               cause.code,
-              "The workspace run stopped after it was handed to the native agent. Changes in the folder are uncertain; inspect it before any replacement run.",
+              "The sandboxed run stopped after it was handed to the native agent. Changes in the folder are uncertain; inspect it before any replacement run.",
               false,
               "uncertain",
               cause.limit,
@@ -1559,6 +1585,10 @@ export class AgenticDriver {
       controller.abort();
       session?.release();
       await resolved?.release();
+      if (temporaryFolder)
+        await removeFolder(temporaryFolder).catch(() => {
+          /* Never replace the run outcome; the folder is private. */
+        });
       try {
         // Keep telemetry optional and bounded; a failed sink must not replay a successful run.
         const record = usagePolicy.record({

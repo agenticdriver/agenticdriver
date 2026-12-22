@@ -768,10 +768,10 @@ export function acp(options: AcpProviderOptions): ProviderAdapter {
           "UNSUPPORTED_TOOLS",
           `${entry.name} supports text execution only.`,
         );
-      if (request.workspace)
+      if (request.sandbox)
         throw new DriverError(
-          "WORKSPACE_UNAVAILABLE",
-          `${entry.name} workspace mode is not available.`,
+          "UNSUPPORTED_CAPABILITY",
+          `${entry.name} does not support sandboxed runs.`,
         );
       if (options.models && !options.models.includes(request.model))
         throw new DriverError(

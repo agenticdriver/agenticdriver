@@ -1,5 +1,5 @@
-import { mkdir, readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { access, mkdir, readdir, readFile, realpath } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as zlib from "node:zlib";
 import { z } from "zod";
@@ -44,15 +44,61 @@ export const restrictions = [
   'features.code_mode.excluded_tool_namespaces=["functions"]',
   "features.code_mode_only=true",
 ];
-// Workspace mode: the native shell and file tools inside one granted folder, every
-// approval routed to the user reviewer. Everything else stays restricted.
-export const workspaceControls = [
+const PERMISSIONS = "agenticdriver";
+/**
+ * Sandboxed mode: the native shell and file tools, every approval routed to the user
+ * reviewer. Everything else stays restricted. Because the account profile is denied to
+ * commands, Codex keeps its own sandbox around approved commands too.
+ */
+export const sandboxedControls = (accountProfile: string) => [
   ...shared,
+  `default_permissions=${JSON.stringify(PERMISSIONS)}`,
+  `permissions.${PERMISSIONS}={filesystem={":root"="read",":workspace_roots"="write",":slash_tmp"="write",${JSON.stringify(accountProfile)}="deny"},network={enabled=false}}`,
   'approval_policy="on-request"',
   'approvals_reviewer="user"',
   "features.request_permissions_tool=false",
   "features.exec_permission_approvals=false",
 ];
+/** Whether a `thread/start` answer reports the profile above as the one in force. */
+export const sandboxedProfileActive = (thread: unknown) =>
+  z
+    .object({
+      activePermissionProfile: z.object({ id: z.literal(PERMISSIONS) }),
+      sandbox: z.object({
+        type: z.literal("workspaceWrite"),
+        networkAccess: z.literal(false),
+      }),
+    })
+    .safeParse(thread).success;
+
+/**
+ * Where Codex's own files are and where the sandbox shows them. Only the vendor's package
+ * is mounted, never a guess at its surroundings; a bare binary brings only itself.
+ */
+export async function codexProgram(path: string): Promise<{
+  executable: string;
+  programs: { source: string; target: string }[];
+}> {
+  const target = "/opt/agenticdriver/codex";
+  const executable = `${target}/bin/codex`;
+  const file = await realpath(path);
+  const root = dirname(dirname(file));
+  const vendor = "codex-linux-x64/vendor/x86_64-unknown-linux-musl";
+  // The package itself, or npm's launcher script with the package nested or beside it.
+  for (const source of [
+    root,
+    join(root, "node_modules/@openai", vendor),
+    join(dirname(root), vendor),
+  ])
+    try {
+      await access(join(source, "codex-package.json"));
+      await access(join(source, "bin/codex"));
+      return { executable, programs: [{ source, target }] };
+    } catch {
+      /* Not this layout. */
+    }
+  return { executable, programs: [{ source: file, target: executable }] };
+}
 export const appServerArguments = (controls: readonly string[]) => [
   "app-server",
   "--stdio",
@@ -60,7 +106,7 @@ export const appServerArguments = (controls: readonly string[]) => [
   ...controls.flatMap((value) => ["--config", value]),
 ];
 
-/** `thread/start` for a restricted run (no `root`) or a workspace run. */
+/** `thread/start` for a restricted run (no `root`) or a sandboxed run. */
 export const threadParams = (input: {
   model: string;
   cwd: string;
@@ -74,7 +120,6 @@ export const threadParams = (input: {
         cwd: input.root,
         approvalPolicy: "on-request",
         approvalsReviewer: "user",
-        sandbox: "workspace-write",
       }
     : {
         cwd: input.cwd,
@@ -103,13 +148,6 @@ export const turnParams = (input: {
     ? {
         approvalPolicy: "on-request",
         approvalsReviewer: "user",
-        sandboxPolicy: {
-          type: "workspaceWrite",
-          writableRoots: [input.root],
-          networkAccess: false,
-          excludeTmpdirEnvVar: true,
-          excludeSlashTmp: true,
-        },
       }
     : { environments: [] }),
   input: [{ type: "text", text: input.text }],
@@ -237,7 +275,7 @@ async function inventory(input: {
   directory: string;
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
-  mode: "text" | "tools" | "workspace";
+  mode: "text" | "tools" | "sandboxed";
 }): Promise<Map<string, string[]>> {
   const directory = join(input.directory, input.mode),
     trace = join(directory, "trace"),
@@ -257,7 +295,7 @@ async function inventory(input: {
           fail: (error) => stop.abort(error),
         })
       : undefined;
-  const root = input.mode === "workspace" ? cwd : undefined;
+  const root = input.mode === "sandboxed" ? cwd : undefined;
   let models: string[] | undefined,
     inventoried = 0;
   const threads = new Map<number, string>();
@@ -266,7 +304,7 @@ async function inventory(input: {
     const running = runProcess(
       input.binary,
       appServerArguments([
-        ...(root ? workspaceControls : restrictions),
+        ...(root ? sandboxedControls(home) : restrictions),
         ...unreachableModel,
       ]),
       {
@@ -332,6 +370,10 @@ async function inventory(input: {
               });
             });
           } else if (threads.has(id)) {
+            if (root && !sandboxedProfileActive(result))
+              throw failed(
+                "sandboxed mode's permission profile was not activated",
+              );
             const threadId = z.string().parse(object.parse(result.thread).id);
             send({
               id: 20_000 + id,
@@ -425,12 +467,12 @@ export const codexRule: CliRule = {
   minimum: "0.157.0",
   broken: [],
   async prove(input) {
-    const [text, tools, workspace] = await Promise.all(
-      (["text", "tools", "workspace"] as const).map((mode) =>
+    const [text, tools, sandboxed] = await Promise.all(
+      (["text", "tools", "sandboxed"] as const).map((mode) =>
         inventory({ ...input, mode }),
       ),
     );
-    for (const [model, names] of workspace!) {
+    for (const [model, names] of sandboxed!) {
       const native = names.some((name) => /^(exec_command|shell)/.test(name));
       if (!native || !names.includes("apply_patch"))
         throw failed(

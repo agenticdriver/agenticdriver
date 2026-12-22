@@ -30,7 +30,7 @@ import {
   codexPermission,
   fileChangePaths,
   isCodexApprovalMethod,
-} from "../src/providers/codex-workspace.js";
+} from "../src/providers/codex-approvals.js";
 import { codex, geminiCli } from "../src/providers/index.js";
 import { serve } from "../src/server.js";
 import { validateHostConfig } from "../src/host.js";
@@ -38,6 +38,7 @@ import { JobService } from "../src/jobs.js";
 import { SqliteJobStore } from "../src/sqlite-job-store.js";
 import type { EventPayload, ExecutionContext, ToolCall } from "../src/types.js";
 import { Workspaces, withinWorkspace } from "../src/workspace.js";
+import { sandboxMissing } from "./sandbox-host.js";
 
 async function folders() {
   const base = await realpath(
@@ -371,13 +372,14 @@ test("permission approvals grant the exact request or nothing", async () => {
   }
 });
 
-const workspaceRequest = {
+const sandboxedRequest = {
   provider: "codex",
   model: "gpt-6-luna",
   input: "Read brief.md and write shortlist.md with five name candidates.",
+  mode: "sandboxed" as const,
   workspace: "brand",
 };
-function workspaceDriver(
+function sandboxedDriver(
   options: Partial<ConstructorParameters<typeof AgenticDriver>[0]> = {},
 ) {
   return new AgenticDriver({
@@ -389,28 +391,52 @@ function workspaceDriver(
 }
 const interactive = { mode: "interactive", idlePolicy: "pause" } as const;
 
-test("workspace runs fail closed before dispatch", async (t) => {
+test("sandboxed runs fail closed before dispatch", async (t) => {
   if (process.platform !== "linux" || process.arch !== "x64") {
-    t.skip("Codex workspace mode is qualified on Linux x64 only");
+    t.skip("Codex sandboxed mode is qualified on Linux x64 only");
     return;
   }
-  const driver = workspaceDriver();
+  const driver = sandboxedDriver();
   assert.equal(
-    driver.validate({ ...workspaceRequest, approvals: interactive }).workspace,
+    driver.validate({ ...sandboxedRequest, approvals: interactive }).workspace,
     "brand",
   );
-  assert.throws(() => driver.validate(workspaceRequest), {
+  assert.throws(() => driver.validate(sandboxedRequest), {
+    code: "APPROVAL_REQUIRED",
+  });
+  // A workspace never selects the mode by itself.
+  for (const mode of [undefined, "restricted" as const])
+    assert.throws(
+      () =>
+        driver.validate({ ...sandboxedRequest, approvals: interactive, mode }),
+      { code: "INVALID_REQUEST" },
+    );
+  assert.throws(
+    () =>
+      driver.validate({
+        ...sandboxedRequest,
+        approvals: interactive,
+        mode: "device" as never,
+      }),
+    { code: "INVALID_REQUEST" },
+  );
+  const { workspace: _workspace, ...freshRequest } = sandboxedRequest;
+  assert.equal(
+    driver.validate({ ...freshRequest, approvals: interactive }).workspace,
+    undefined,
+  );
+  assert.throws(() => driver.validate(freshRequest), {
     code: "APPROVAL_REQUIRED",
   });
   assert.equal(
-    workspaceDriver({ approve: () => false }).validate(workspaceRequest)
+    sandboxedDriver({ approve: () => false }).validate(sandboxedRequest)
       .workspace,
     "brand",
   );
   assert.throws(
     () =>
       driver.validate({
-        ...workspaceRequest,
+        ...sandboxedRequest,
         approvals: interactive,
         workspace: "other",
       }),
@@ -419,7 +445,7 @@ test("workspace runs fail closed before dispatch", async (t) => {
   assert.throws(
     () =>
       driver.validate({
-        ...workspaceRequest,
+        ...sandboxedRequest,
         approvals: interactive,
         workspace: "/srv/brand",
       }),
@@ -427,8 +453,8 @@ test("workspace runs fail closed before dispatch", async (t) => {
   );
   assert.throws(
     () =>
-      workspaceDriver({ approvals: undefined }).validate({
-        ...workspaceRequest,
+      sandboxedDriver({ approvals: undefined }).validate({
+        ...sandboxedRequest,
         approvals: interactive,
       }),
     { code: "APPROVAL_UNAVAILABLE" },
@@ -439,7 +465,7 @@ test("workspace runs fail closed before dispatch", async (t) => {
         providers: [geminiCli({ id: "codex" })],
         workspaces: [{ id: "brand", path: "/srv/brand" }],
         approvals: { interactive: true },
-      }).validate({ ...workspaceRequest, approvals: interactive }),
+      }).validate({ ...sandboxedRequest, approvals: interactive }),
     { code: "UNSUPPORTED_CAPABILITY" },
   );
   const withTools = new AgenticDriver({
@@ -453,7 +479,7 @@ test("workspace runs fail closed before dispatch", async (t) => {
   assert.throws(
     () =>
       withTools.validate({
-        ...workspaceRequest,
+        ...sandboxedRequest,
         approvals: interactive,
         tools: ["save_shortlist"],
         applicationTools: [
@@ -464,10 +490,10 @@ test("workspace runs fail closed before dispatch", async (t) => {
           },
         ],
       }),
-    { code: "WORKSPACE_TOOLS_CONFLICT" },
+    { code: "SANDBOX_TOOLS_CONFLICT" },
   );
   await assert.rejects(
-    driver.run({ ...workspaceRequest, approvals: interactive }),
+    driver.run({ ...sandboxedRequest, approvals: interactive }),
     { code: "APPROVAL_STREAM_REQUIRED" },
   );
 });
@@ -510,9 +536,9 @@ test("native_ names are reserved for native permission requests", () => {
     );
 });
 
-test("a remote workspace run needs the workspace grant and every native approval grant", async (t) => {
+test("a remote sandboxed run needs every native approval grant, and a workspace its own", async (t) => {
   if (process.platform !== "linux" || process.arch !== "x64") {
-    t.skip("Codex workspace mode is qualified on Linux x64 only");
+    t.skip("Codex sandboxed mode is qualified on Linux x64 only");
     return;
   }
   const f = await folders();
@@ -523,7 +549,7 @@ test("a remote workspace run needs the workspace grant and every native approval
   ];
   const token = (name: string) => `${name}-${"x".repeat(40)}`;
   const host = await serve(
-    workspaceDriver({ workspaces: [{ id: "brand", path: f.root }] }),
+    sandboxedDriver({ workspaces: [{ id: "brand", path: f.root }] }),
     {
       host: "127.0.0.1",
       port: 0,
@@ -551,7 +577,7 @@ test("a remote workspace run needs the workspace grant and every native approval
       ],
     },
   );
-  const post = (name: string) =>
+  const post = (name: string, workspace: string | undefined = "brand") =>
     fetch(host.url + "/v1/runs", {
       method: "POST",
       headers: {
@@ -559,9 +585,30 @@ test("a remote workspace run needs the workspace grant and every native approval
         "Content-Type": "application/json",
         Accept: "text/event-stream",
       },
-      body: JSON.stringify({ ...workspaceRequest, approvals: interactive }),
+      body: JSON.stringify({
+        ...sandboxedRequest,
+        workspace: workspace || undefined,
+        approvals: interactive,
+      }),
     });
+  const failure = async (response: Response) => {
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    const failed = body
+      .split("\n\n")
+      .find((frame) => frame.includes("event: run.failed"));
+    assert(failed, body);
+    return JSON.parse(failed.slice(failed.indexOf("data: ") + 6)).error;
+  };
   try {
+    const missing = await sandboxMissing();
+    if (missing) {
+      const refused = await post("full");
+      assert.equal(refused.status, 503);
+      assert.equal((await refused.json()).error.code, "SANDBOX_UNAVAILABLE");
+      t.skip(missing);
+      return;
+    }
     // The workspace owner matches the grant without revealing whether the id exists.
     const ungranted = await post("nogrant");
     assert.equal(ungranted.status, 400);
@@ -569,18 +616,16 @@ test("a remote workspace run needs the workspace grant and every native approval
     const partial = await post("partial");
     assert.equal(partial.status, 403);
     assert.equal((await partial.json()).error.code, "FORBIDDEN");
-    // Positive control: the full grant passes authorization and reaches the adapter,
-    // which finds no executable. A dispatched workspace turn reports an uncertain outcome.
-    const response = await post("full");
-    assert.equal(response.status, 200);
-    const body = await response.text();
-    const failed = body
-      .split("\n\n")
-      .find((frame) => frame.includes("event: run.failed"));
-    assert(failed, body);
-    const error = JSON.parse(failed.slice(failed.indexOf("data: ") + 6)).error;
-    assert.equal(error.code, "CLI_UNAVAILABLE");
-    assert.equal(error.outcome, "uncertain");
+    // Without a workspace, the reserved names alone are the grant for the mode.
+    assert.equal((await post("partial", "")).status, 403);
+    // Positive controls: these pass authorization and reach the adapter, which finds no
+    // executable. Only a run in a host folder leaves an uncertain outcome behind.
+    const granted = await failure(await post("full"));
+    assert.equal(granted.code, "CLI_UNAVAILABLE");
+    assert.equal(granted.outcome, "uncertain");
+    const fresh = await failure(await post("nogrant", ""));
+    assert.equal(fresh.code, "CLI_UNAVAILABLE");
+    assert.equal(fresh.outcome, undefined);
   } finally {
     await host.close();
     await f.close();
@@ -906,9 +951,9 @@ test("host configuration validates workspace ids and token grants", () => {
     });
 });
 
-test("workspace runs cannot be detached jobs", async (t) => {
+test("sandboxed runs cannot be detached jobs", async (t) => {
   if (process.platform !== "linux" || process.arch !== "x64") {
-    t.skip("Codex workspace mode is qualified on Linux x64 only");
+    t.skip("Codex sandboxed mode is qualified on Linux x64 only");
     return;
   }
   const f = await folders();
@@ -923,7 +968,7 @@ test("workspace runs cannot be detached jobs", async (t) => {
     jobs: ["submit" as const],
   };
   const service = await JobService.open(
-    workspaceDriver({
+    sandboxedDriver({
       approve: () => false,
       workspaces: [{ id: "brand", path: f.root }],
     }),
@@ -932,7 +977,7 @@ test("workspace runs cannot be detached jobs", async (t) => {
   try {
     await assert.rejects(
       service.submit(
-        { key: "shortlist-1", request: workspaceRequest },
+        { key: "shortlist-1", request: sandboxedRequest },
         "brand-app",
       ),
       { code: "JOB_REQUEST_UNSUPPORTED" },

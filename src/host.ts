@@ -143,7 +143,7 @@ export const HostConfigSchema = z
       path: z.string().min(1),
       worker: JobWorkerOptionsSchema.optional(),
     }).optional(),
-    /** Host folders for workspace runs. A relative path is resolved from the config directory. */
+    /** Host folders for sandboxed runs. A relative path is resolved from the config directory. */
     workspaces: z.array(WorkspaceConfigSchema).max(32).optional(),
     approvals: z
       .object({

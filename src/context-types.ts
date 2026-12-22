@@ -101,15 +101,43 @@ export const ArtifactRequestSchema = z
   })
   .strict();
 export type ArtifactRequest = z.infer<typeof ArtifactRequestSchema>;
-export const DraftArtifactSchema = ArtifactRequestSchema.extend({
-  id: z.uuid(),
-  status: z.literal("draft"),
-  content: z.string().max(262_144),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  /** IDs of supplied context, not an assertion that every generated claim is supported. */
-  sourceIds: z.array(sourceId).max(16),
-}).strict();
+/**
+ * Limits for the files a sandboxed run returns. The content budget is measured as sent
+ * and keeps the final event inside the 2 MB frame every client accepts.
+ */
+export const MAX_RETURNED_FILES = 32;
+export const MAX_RETURNED_CONTENT = 1_400_000;
+/** A relative path with "/" separators: no empty, "." or ".." part, backslash or control character. */
+export const RETURNED_NAME =
+  /^(?!.{513})(?!\.{1,2}(?:\/|$))[^/\\\u0000-\u001f]+(?:\/(?!\.{1,2}(?:\/|$))[^/\\\u0000-\u001f]+)*$/;
+export const DraftArtifactSchema = z
+  .object({
+    id: z.uuid(),
+    /** Display metadata. A file from a sandboxed run is named by its path in the run's folder. */
+    name: z.string().min(1).max(512).regex(RETURNED_NAME),
+    mediaType: z
+      .string()
+      .max(127)
+      .regex(/^[a-z]+\/[a-z0-9.+-]+$/),
+    status: z.literal("draft"),
+    content: z.string().max(MAX_RETURNED_CONTENT),
+    /** Set when `content` is not the text itself. */
+    encoding: z.literal("base64").optional(),
+    /** Of the decoded bytes. */
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    /** IDs of supplied context, not an assertion that every generated claim is supported. */
+    sourceIds: z.array(sourceId).max(16),
+  })
+  .strict();
 export type DraftArtifact = z.infer<typeof DraftArtifactSchema>;
+/** Files a sandboxed run made that did not fit the limits. `names` may be shorter than `count`. */
+export const OmittedArtifactsSchema = z
+  .object({
+    count: z.number().int().positive(),
+    names: z.array(z.string().min(1).max(512).regex(RETURNED_NAME)).max(20),
+  })
+  .strict();
+export type OmittedArtifacts = z.infer<typeof OmittedArtifactsSchema>;
 
 /** Validate relationships which JSON shape schemas alone cannot express. */
 export function validContextResult(value: {
@@ -138,8 +166,6 @@ export function validContextResult(value: {
   }
   return (value.artifacts ?? []).every(
     (artifact) =>
-      artifact.name !== "." &&
-      artifact.name !== ".." &&
       new Set(artifact.sourceIds).size === artifact.sourceIds.length &&
       artifact.sourceIds.every((id) => ids.has(id)),
   );

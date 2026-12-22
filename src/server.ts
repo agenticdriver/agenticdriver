@@ -78,7 +78,7 @@ export interface AccessToken {
   tools?: string[];
   /** Separate permission to decide approvals; invoking tools does not grant it. */
   approveTools?: string[];
-  /** Host workspace ids this token may name in a workspace run. */
+  /** Host workspace ids this token may name in a sandboxed run. */
   workspaces?: string[];
   applicationTools?: ApplicationToolGrant[];
   /** Explicit corpus allowlists for each operation. Omitted permissions deny retrieval access. */
@@ -661,9 +661,9 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
             ) ||
             (request.retrieval &&
               !principal.retrieval.search.includes(request.retrieval.corpus)) ||
-            // A workspace caller must be able to decide every native request it can raise.
-            // The workspace grant itself is matched by the workspace owner.
-            (request.workspace &&
+            // A sandboxed caller must be able to decide every native request it can raise.
+            // A workspace grant is matched by the workspace owner.
+            (request.mode === "sandboxed" &&
               NATIVE_PERMISSION_TOOLS.some(
                 (name) => !principal.approveTools.includes(name),
               )))) ||
@@ -674,7 +674,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
       )
         throw new DriverError(
           "FORBIDDEN",
-          "This token cannot access the requested provider, tools, workspace or retrieval operation.",
+          "This token cannot access the requested provider, tools, run mode or retrieval operation.",
         );
       const controller = new AbortController();
       active.add(controller);
@@ -1026,6 +1026,7 @@ function statusFor(code: string) {
       "HOST_SHUTTING_DOWN",
       "HOST_STARTING",
       "WORKSPACE_UNAVAILABLE",
+      "SANDBOX_UNAVAILABLE",
       "RESOURCE_POLICY_UNAVAILABLE",
     ].includes(code)
   )
@@ -1071,7 +1072,7 @@ function statusFor(code: string) {
       "UNSUPPORTED_TOOLS",
       "UNSUPPORTED_CAPABILITY",
       "UNKNOWN_WORKSPACE",
-      "WORKSPACE_TOOLS_CONFLICT",
+      "SANDBOX_TOOLS_CONFLICT",
       "RESERVED_TOOL_NAME",
       "UNSUPPORTED_PROTOCOL_VERSION",
       "INVALID_RETRIEVAL",

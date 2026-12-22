@@ -62,7 +62,7 @@ export function matchesApprovalDecision(
   );
 }
 
-/** Reserved approval names for a native agent's own permission requests in workspace mode. */
+/** Reserved approval names for a native agent's own permission requests in sandboxed mode. */
 export const NATIVE_PERMISSION_TOOLS = [
   "native_command",
   "native_file_change",

@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
+import { openSandbox, type Sandbox } from "../sandbox.js";
 import { SDK_VERSION } from "../sdk-version.js";
 import type {
   ProviderAdapter,
@@ -16,11 +17,13 @@ import { cliEnvironment, runProcess } from "./cli-process.js";
 import { codexCliFailure, codexLimitReset } from "./codex-cli-errors.js";
 import {
   appServerArguments,
+  codexProgram,
   codexRule,
   restrictions,
+  sandboxedControls,
+  sandboxedProfileActive,
   threadParams,
   turnParams,
-  workspaceControls,
 } from "./codex-controls.js";
 import { nativeMcpBridge } from "./native-mcp-bridge.js";
 import { cliVersion, codexAccount } from "./connection-metadata.js";
@@ -29,7 +32,7 @@ import {
   codexPermission,
   fileChangePaths,
   isCodexApprovalMethod,
-} from "./codex-workspace.js";
+} from "./codex-approvals.js";
 
 const object = z.record(z.string(), z.unknown());
 const failure = (value: unknown, resetsAt?: string) =>
@@ -51,6 +54,9 @@ const counts = z.object({
   cachedInputTokens: z.number().int().nonnegative(),
   reasoningOutputTokens: z.number().int().nonnegative().optional(),
 });
+
+/** All a ChatGPT sign-in needs: model requests, and Codex refreshing its own token. */
+const codexHosts = ["chatgpt.com", "auth.openai.com"];
 
 /** Read native catalog metadata in a separate process; never start a thread or turn. */
 async function inspectModels(
@@ -172,10 +178,8 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
     );
   const env = cliEnvironment();
   if (options.accountDirectory) env.CODEX_HOME = options.accountDirectory;
-  const authFile = join(
-    env.CODEX_HOME ?? join(homedir(), ".codex"),
-    "auth.json",
-  );
+  const accountProfile = env.CODEX_HOME ?? join(homedir(), ".codex");
+  const authFile = join(accountProfile, "auth.json");
   return {
     usageSource: "cli-report",
     info: {
@@ -188,7 +192,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
         textStreaming: false,
         historyContinuation: true,
         nativeContinuation: false,
-        workspace: qualifiedPlatform,
+        sandboxed: qualifiedPlatform,
       },
       models: options.models,
       usageStatId: "codex",
@@ -262,15 +266,15 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
           "UNSUPPORTED_TOOLS",
           "The Codex text adapter does not expose application tools.",
         );
-      const root = request.workspace?.root;
+      const root = request.sandbox?.root;
       const requestPermission = context.requestPermission;
       if (
         root &&
         (!qualifiedPlatform || request.tools.length || !requestPermission)
       )
         throw new DriverError(
-          "WORKSPACE_UNAVAILABLE",
-          "A Codex workspace run needs qualified Linux x64 Codex, no tools and an approval relay.",
+          "SANDBOX_UNAVAILABLE",
+          "A sandboxed Codex run needs qualified Linux x64 Codex, no tools and an approval relay.",
         );
       // Paths Codex reported for each file-change item, checked when it asks to apply them.
       const fileChanges = new Map<
@@ -324,7 +328,32 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
           }),
         );
       let bootstrapRetry = false;
+      let sandbox: Sandbox | undefined;
+      let launch = {
+        command: executable,
+        arguments: appServerArguments(
+          root ? sandboxedControls(accountProfile) : restrictions,
+        ),
+      };
       try {
+        if (root) {
+          const program = await codexProgram(executable);
+          sandbox = await openSandbox({
+            root,
+            profile: accountProfile,
+            programs: program.programs,
+            env,
+            hosts: codexHosts,
+          });
+          launch = {
+            command: sandbox.command,
+            arguments: [
+              ...sandbox.prefix,
+              program.executable,
+              ...launch.arguments,
+            ],
+          };
+        }
         if (request.tools.length)
           bridge = await nativeMcpBridge({
             directory: cwd,
@@ -337,299 +366,290 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
           });
         for (;;) {
           try {
-            await runProcess(
-              executable,
-              appServerArguments(root ? workspaceControls : restrictions),
-              {
-                cwd,
-                env,
-                signal,
-                retainOutput: false,
-                classifyExit: (_code, stderr) => {
-                  const diagnostic =
-                    stderr
-                      .trim()
-                      .split(/\r?\n/)
-                      .at(-1)
-                      ?.replace(/^Error: /, "") ?? "";
-                  if (
-                    diagnostic === "application network permission was revoked"
-                  )
-                    return new DriverError(
-                      "CLI_POLICY_CHANGED",
-                      "Codex revoked its application network permission. Its current account policy must allow the operation before retrying.",
-                    );
-                  return codexCliFailure(diagnostic);
-                },
-                onStart(write, close) {
-                  send = (value) => write(JSON.stringify(value) + "\n");
-                  end = close;
-                  rpc(1, "initialize", {
-                    clientInfo: { name: "agenticdriver", version: SDK_VERSION },
-                    capabilities: { experimentalApi: true },
-                  });
-                },
-                onLine(line) {
-                  let message: Record<string, unknown>;
-                  try {
-                    message = object.parse(JSON.parse(line));
-                  } catch {
-                    throw invalid();
-                  }
-                  // Workspace mode relays exactly Codex's three approval requests.
-                  if (
-                    root &&
-                    typeof message.method === "string" &&
-                    message.id !== undefined &&
-                    isCodexApprovalMethod(message.method)
-                  ) {
-                    const params = object.parse(message.params ?? {});
-                    if (
-                      phase !== 4 ||
-                      params.threadId !== threadId ||
-                      (turnId !== undefined && params.turnId !== turnId)
-                    )
-                      throw invalid();
-                    const id = message.id;
-                    void codexPermission(
-                      message.method,
-                      params,
-                      root,
-                      fileChanges,
-                    )
-                      .then(async (mapped) => {
-                        const decision = mapped.call
-                          ? await requestPermission!(mapped.call)
-                          : "deny";
-                        signal.throwIfAborted();
-                        send({ id, result: mapped.reply(decision) });
-                      })
-                      .catch((error: unknown) =>
-                        protocol.abort(
-                          error instanceof DriverError ? error : invalid(),
-                        ),
-                      );
-                    return;
-                  }
-                  // Otherwise this adapter never grants requests for tools, approvals, questions or credentials.
-                  if (
-                    typeof message.method === "string" &&
-                    message.id !== undefined
-                  ) {
-                    send({
-                      id: message.id,
-                      error: {
-                        code: -32601,
-                        message: "This client does not support that operation.",
-                      },
-                    });
-                    throw policy();
-                  }
-                  if (message.id !== undefined) {
-                    if (message.id === 6 && phase === 3 && historyPending) {
-                      if (message.error !== undefined)
-                        throw failure(message.error);
-                      object.parse(message.result);
-                      historyPending = false;
-                      startTurn();
-                      return;
-                    }
-                    if (message.id === 5 && bridge?.interrupted) {
-                      if (interruptAcknowledged) throw invalid();
-                      interruptAcknowledged = true;
-                      if (message.error !== undefined)
-                        throw failure(message.error);
-                      object.parse(message.result);
-                      return;
-                    }
-                    if (message.id !== phase + 1) throw invalid();
-                    if (message.error !== undefined)
-                      throw failure(message.error);
-                    const value = object.parse(message.result);
-                    phase++;
-                    if (phase === 1) {
-                      send({ method: "initialized" });
-                      rpc(2, "config/read", { includeLayers: false });
-                    } else if (phase === 2) {
-                      const config = object.parse(value.config);
-                      const servers =
-                        config.mcp_servers === undefined
-                          ? {}
-                          : object.parse(config.mcp_servers);
-                      // An empty table does not remove inherited servers. Disable each exact name.
-                      if (
-                        Object.keys(servers).some(
-                          (name) => !/^[A-Za-z0-9_-]+$/.test(name),
-                        )
-                      )
-                        throw new DriverError(
-                          "CLI_POLICY_VIOLATION",
-                          "The account has an MCP server name this adapter cannot safely disable.",
-                        );
-                      const overrides: Record<string, unknown> =
-                        Object.fromEntries(
-                          Object.keys(servers).map((name) => [
-                            `mcp_servers.${name}.enabled`,
-                            false,
-                          ]),
-                        );
-                      if (bridge) {
-                        if (Object.hasOwn(servers, bridge.name)) throw policy();
-                        overrides[`mcp_servers.${bridge.name}`] = bridge.config;
-                      }
-                      rpc(
-                        3,
-                        "thread/start",
-                        threadParams({
-                          model: request.model,
-                          cwd,
-                          root,
-                          config: overrides,
-                        }),
-                      );
-                    } else if (phase === 3) {
-                      threadId = z
-                        .string()
-                        .min(1)
-                        .parse(object.parse(value.thread).id);
-                      const history = toolsEnabled
-                        ? codexHistory(request, bridge?.name).items
-                        : [];
-                      if (history.length) {
-                        historyPending = true;
-                        rpc(6, "thread/inject_items", {
-                          threadId,
-                          items: history,
-                        });
-                      } else startTurn();
-                    } else if (phase === 4) {
-                      turnId = z
-                        .string()
-                        .min(1)
-                        .parse(object.parse(value.turn).id);
-                    } else throw invalid();
-                    return;
-                  }
-                  if (typeof message.method !== "string") throw invalid();
+            await runProcess(launch.command, launch.arguments, {
+              cwd,
+              env: sandbox?.env ?? env,
+              signal,
+              retainOutput: false,
+              classifyExit: (_code, stderr) => {
+                const diagnostic =
+                  stderr
+                    .trim()
+                    .split(/\r?\n/)
+                    .at(-1)
+                    ?.replace(/^Error: /, "") ?? "";
+                if (diagnostic === "application network permission was revoked")
+                  return new DriverError(
+                    "CLI_POLICY_CHANGED",
+                    "Codex revoked its application network permission. Its current account policy must allow the operation before retrying.",
+                  );
+                return codexCliFailure(diagnostic);
+              },
+              onStart(write, close) {
+                send = (value) => write(JSON.stringify(value) + "\n");
+                end = close;
+                rpc(1, "initialize", {
+                  clientInfo: { name: "agenticdriver", version: SDK_VERSION },
+                  capabilities: { experimentalApi: true },
+                });
+              },
+              onLine(line) {
+                let message: Record<string, unknown>;
+                try {
+                  message = object.parse(JSON.parse(line));
+                } catch {
+                  throw invalid();
+                }
+                // Sandboxed mode relays exactly Codex's three approval requests.
+                if (
+                  root &&
+                  typeof message.method === "string" &&
+                  message.id !== undefined &&
+                  isCodexApprovalMethod(message.method)
+                ) {
                   const params = object.parse(message.params ?? {});
                   if (
-                    threadId &&
-                    params.threadId !== undefined &&
-                    params.threadId !== threadId
+                    phase !== 4 ||
+                    params.threadId !== threadId ||
+                    (turnId !== undefined && params.turnId !== turnId)
                   )
                     throw invalid();
-                  if (
-                    turnId &&
-                    params.turnId !== undefined &&
-                    params.turnId !== turnId
+                  const id = message.id;
+                  void codexPermission(
+                    message.method,
+                    params,
+                    root,
+                    fileChanges,
                   )
-                    throw invalid();
-                  if (message.method === "thread/tokenUsage/updated") {
-                    if (phase !== 4) throw invalid();
-                    const reported = counts.parse(
-                      object.parse(params.tokenUsage).total,
+                    .then(async (mapped) => {
+                      const decision = mapped.call
+                        ? await requestPermission!(mapped.call)
+                        : "deny";
+                      signal.throwIfAborted();
+                      send({ id, result: mapped.reply(decision) });
+                    })
+                    .catch((error: unknown) =>
+                      protocol.abort(
+                        error instanceof DriverError ? error : invalid(),
+                      ),
                     );
-                    usage = {
-                      inputTokens: reported.inputTokens,
-                      outputTokens: reported.outputTokens,
-                      cachedInputTokens: reported.cachedInputTokens,
-                      ...(reported.reasoningOutputTokens === undefined
+                  return;
+                }
+                // Otherwise this adapter never grants requests for tools, approvals, questions or credentials.
+                if (
+                  typeof message.method === "string" &&
+                  message.id !== undefined
+                ) {
+                  send({
+                    id: message.id,
+                    error: {
+                      code: -32601,
+                      message: "This client does not support that operation.",
+                    },
+                  });
+                  throw policy();
+                }
+                if (message.id !== undefined) {
+                  if (message.id === 6 && phase === 3 && historyPending) {
+                    if (message.error !== undefined)
+                      throw failure(message.error);
+                    object.parse(message.result);
+                    historyPending = false;
+                    startTurn();
+                    return;
+                  }
+                  if (message.id === 5 && bridge?.interrupted) {
+                    if (interruptAcknowledged) throw invalid();
+                    interruptAcknowledged = true;
+                    if (message.error !== undefined)
+                      throw failure(message.error);
+                    object.parse(message.result);
+                    return;
+                  }
+                  if (message.id !== phase + 1) throw invalid();
+                  if (message.error !== undefined) throw failure(message.error);
+                  const value = object.parse(message.result);
+                  phase++;
+                  if (phase === 1) {
+                    send({ method: "initialized" });
+                    rpc(2, "config/read", { includeLayers: false });
+                  } else if (phase === 2) {
+                    const config = object.parse(value.config);
+                    const servers =
+                      config.mcp_servers === undefined
                         ? {}
-                        : { reasoningTokens: reported.reasoningOutputTokens }),
-                    };
-                  } else if (message.method === "error") {
-                    if (params.willRetry !== true)
-                      throw failure(params.error, limitResetsAt);
-                  } else if (message.method === "account/rateLimits/updated") {
-                    limitResetsAt = codexLimitReset(params);
-                  } else if (
-                    ["item/started", "item/completed"].includes(message.method)
-                  ) {
-                    const item = object.parse(params.item);
-                    const type = z.string().parse(item.type);
-                    if (type === "mcpToolCall" && bridge) {
-                      if (phase !== 4 || result) throw invalid();
-                      if (message.method === "item/started")
-                        bridge.started(item);
-                      else bridge.completed(item);
-                      context.reportProgress();
-                      return;
-                    }
+                        : object.parse(config.mcp_servers);
+                    // An empty table does not remove inherited servers. Disable each exact name.
                     if (
-                      root &&
-                      ["commandExecution", "fileChange"].includes(type)
-                    ) {
-                      if (phase !== 4 || result) throw invalid();
-                      if (type === "fileChange") {
-                        const paths = fileChangePaths(item);
-                        if (!paths) throw invalid();
-                        fileChanges.set(z.string().parse(item.id), paths);
-                      }
-                      context.reportProgress();
-                      return;
-                    }
-                    if (
-                      !["userMessage", "agentMessage", "reasoning"].includes(
-                        type,
+                      Object.keys(servers).some(
+                        (name) => !/^[A-Za-z0-9_-]+$/.test(name),
                       )
                     )
-                      throw policy();
-                    if (
-                      message.method === "item/completed" &&
-                      type === "agentMessage"
-                    ) {
-                      if (phase !== 4) throw invalid();
-                      if (
-                        item.questions !== undefined &&
-                        item.questions !== null &&
-                        (!Array.isArray(item.questions) ||
-                          item.questions.length)
-                      )
-                        throw policy();
-                      const id = z.string().parse(item.id);
-                      if (!completedItems.has(id)) {
-                        const part = z.string().parse(item.text);
-                        completedItems.add(id);
-                        text += part;
-                        context.emitText(part);
-                      }
+                      throw new DriverError(
+                        "CLI_POLICY_VIOLATION",
+                        "The account has an MCP server name this adapter cannot safely disable.",
+                      );
+                    const overrides: Record<string, unknown> =
+                      Object.fromEntries(
+                        Object.keys(servers).map((name) => [
+                          `mcp_servers.${name}.enabled`,
+                          false,
+                        ]),
+                      );
+                    if (bridge) {
+                      if (Object.hasOwn(servers, bridge.name)) throw policy();
+                      overrides[`mcp_servers.${bridge.name}`] = bridge.config;
                     }
-                  } else if (message.method === "turn/completed") {
-                    const turn = object.parse(params.turn);
-                    if (phase !== 4 || turn.id !== turnId) throw invalid();
-                    if (bridge?.interrupted) {
-                      if (result || turn.status !== "interrupted")
-                        throw invalid();
-                      result = {
-                        text,
-                        toolCalls: bridge.finish(),
-                        ...(usage ? { usage } : {}),
-                      };
-                      end();
-                      return;
-                    }
-                    if (turn.status !== "completed") {
-                      if (turn.status === "interrupted")
-                        throw new DriverError(
-                          "CANCELLED",
-                          "Codex was interrupted.",
-                        );
-                      throw failure(turn.error, limitResetsAt);
-                    }
-                    if (result) throw invalid();
-                    result = { text, ...(usage ? { usage } : {}) };
-                    end();
-                  } else if (
-                    (message.method.startsWith("item/agentMessage/") ||
-                      message.method.startsWith("item/reasoning/")) &&
-                    typeof params.delta === "string" &&
-                    params.delta.length
-                  ) {
+                    rpc(
+                      3,
+                      "thread/start",
+                      threadParams({
+                        model: request.model,
+                        cwd,
+                        root,
+                        config: overrides,
+                      }),
+                    );
+                  } else if (phase === 3) {
+                    // Without this profile, commands could read the sign-in.
+                    if (root && !sandboxedProfileActive(value)) throw policy();
+                    threadId = z
+                      .string()
+                      .min(1)
+                      .parse(object.parse(value.thread).id);
+                    const history = toolsEnabled
+                      ? codexHistory(request, bridge?.name).items
+                      : [];
+                    if (history.length) {
+                      historyPending = true;
+                      rpc(6, "thread/inject_items", {
+                        threadId,
+                        items: history,
+                      });
+                    } else startTurn();
+                  } else if (phase === 4) {
+                    turnId = z
+                      .string()
+                      .min(1)
+                      .parse(object.parse(value.turn).id);
+                  } else throw invalid();
+                  return;
+                }
+                if (typeof message.method !== "string") throw invalid();
+                const params = object.parse(message.params ?? {});
+                if (
+                  threadId &&
+                  params.threadId !== undefined &&
+                  params.threadId !== threadId
+                )
+                  throw invalid();
+                if (
+                  turnId &&
+                  params.turnId !== undefined &&
+                  params.turnId !== turnId
+                )
+                  throw invalid();
+                if (message.method === "thread/tokenUsage/updated") {
+                  if (phase !== 4) throw invalid();
+                  const reported = counts.parse(
+                    object.parse(params.tokenUsage).total,
+                  );
+                  usage = {
+                    inputTokens: reported.inputTokens,
+                    outputTokens: reported.outputTokens,
+                    cachedInputTokens: reported.cachedInputTokens,
+                    ...(reported.reasoningOutputTokens === undefined
+                      ? {}
+                      : { reasoningTokens: reported.reasoningOutputTokens }),
+                  };
+                } else if (message.method === "error") {
+                  if (params.willRetry !== true)
+                    throw failure(params.error, limitResetsAt);
+                } else if (message.method === "account/rateLimits/updated") {
+                  limitResetsAt = codexLimitReset(params);
+                } else if (
+                  ["item/started", "item/completed"].includes(message.method)
+                ) {
+                  const item = object.parse(params.item);
+                  const type = z.string().parse(item.type);
+                  if (type === "mcpToolCall" && bridge) {
+                    if (phase !== 4 || result) throw invalid();
+                    if (message.method === "item/started") bridge.started(item);
+                    else bridge.completed(item);
                     context.reportProgress();
+                    return;
                   }
-                },
+                  if (
+                    root &&
+                    ["commandExecution", "fileChange"].includes(type)
+                  ) {
+                    if (phase !== 4 || result) throw invalid();
+                    if (type === "fileChange") {
+                      const paths = fileChangePaths(item);
+                      if (!paths) throw invalid();
+                      fileChanges.set(z.string().parse(item.id), paths);
+                    }
+                    context.reportProgress();
+                    return;
+                  }
+                  if (
+                    !["userMessage", "agentMessage", "reasoning"].includes(type)
+                  )
+                    throw policy();
+                  if (
+                    message.method === "item/completed" &&
+                    type === "agentMessage"
+                  ) {
+                    if (phase !== 4) throw invalid();
+                    if (
+                      item.questions !== undefined &&
+                      item.questions !== null &&
+                      (!Array.isArray(item.questions) || item.questions.length)
+                    )
+                      throw policy();
+                    const id = z.string().parse(item.id);
+                    if (!completedItems.has(id)) {
+                      const part = z.string().parse(item.text);
+                      completedItems.add(id);
+                      text += part;
+                      context.emitText(part);
+                    }
+                  }
+                } else if (message.method === "turn/completed") {
+                  const turn = object.parse(params.turn);
+                  if (phase !== 4 || turn.id !== turnId) throw invalid();
+                  if (bridge?.interrupted) {
+                    if (result || turn.status !== "interrupted")
+                      throw invalid();
+                    result = {
+                      text,
+                      toolCalls: bridge.finish(),
+                      ...(usage ? { usage } : {}),
+                    };
+                    end();
+                    return;
+                  }
+                  if (turn.status !== "completed") {
+                    if (turn.status === "interrupted")
+                      throw new DriverError(
+                        "CANCELLED",
+                        "Codex was interrupted.",
+                      );
+                    throw failure(turn.error, limitResetsAt);
+                  }
+                  if (result) throw invalid();
+                  result = { text, ...(usage ? { usage } : {}) };
+                  end();
+                } else if (
+                  (message.method.startsWith("item/agentMessage/") ||
+                    message.method.startsWith("item/reasoning/")) &&
+                  typeof params.delta === "string" &&
+                  params.delta.length
+                ) {
+                  context.reportProgress();
+                }
               },
-            );
+            });
             break;
           } catch (error) {
             // A native token refresh can invalidate its startup policy generation.
@@ -660,6 +680,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
         throw error;
       } finally {
         await bridge?.close();
+        await sandbox?.close();
         await rm(cwd, { recursive: true, force: true });
       }
     },

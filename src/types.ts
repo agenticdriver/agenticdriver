@@ -29,6 +29,7 @@ import {
   type ContextAttachment,
   type ContextManifest,
   type DraftArtifact,
+  type OmittedArtifacts,
   type ContextMediaType,
 } from "./context-types.js";
 
@@ -63,7 +64,12 @@ export const RunRequestSchema = z
     history: z.array(PortableMessageSchema).max(100).optional(),
     session: SessionHandleSchema.optional(),
     approvals: ApprovalPolicySchema.optional(),
-    /** A host-configured workspace id, never a path. Excludes tools and application tools. */
+    /**
+     * `restricted` (the default): the agent's own tools are off. `sandboxed`: it uses its
+     * own shell and file tools in an OS sandbox. Excludes tools and application tools.
+     */
+    mode: z.enum(["restricted", "sandboxed"]).optional(),
+    /** Sandboxed runs only: a host-configured folder id, never a path. Omit for a fresh private folder. */
     workspace: WorkspaceIdSchema.optional(),
     applicationTools: z
       .array(ApplicationToolDefinitionSchema)
@@ -128,7 +134,7 @@ export interface ProviderContext extends ExecutionContext {
   /** Emit new visible text only; the final turn must still contain the full text. */
   emitText(text: string): void;
   /**
-   * Present only on workspace runs. Relays one native permission request under a
+   * Present only on sandboxed runs. Relays one native permission request under a
    * reserved `native_*` name while the turn keeps running.
    */
   requestPermission?(call: ToolCall): Promise<PermissionDecision>;
@@ -158,8 +164,8 @@ export interface ProviderRequest {
   tools: ToolDefinition[];
   maxOutputTokens: number;
   retry?: RetryPolicy;
-  /** Canonical host folder for a workspace run; set only when the provider advertises `workspace`. */
-  workspace?: { root: string };
+  /** Canonical folder of a sandboxed run; set only when the provider advertises `sandboxed`. */
+  sandbox?: { root: string };
 }
 export interface ProviderTurn {
   text: string;
@@ -289,7 +295,9 @@ export interface RunResult {
   steps: number;
   finishReason: "stop" | "length";
   sources?: ContextManifest[];
+  /** The requested artifact first, then the files a sandboxed run created or changed. */
   artifacts?: DraftArtifact[];
+  omittedArtifacts?: OmittedArtifacts;
   retrieval?: RetrievalResult;
 }
 export interface ErrorInfo {
