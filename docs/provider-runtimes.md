@@ -16,7 +16,7 @@ managed copy cannot serve it. Install, update and checks work so that the ACP
 adapter has a runtime when it goes live.
 
 Choose the execution host first: a remote installation happens on that host. In
-**Add provider**, install the runtime, then choose **Use for this connection**. The
+**Add provider**, install the runtime, then choose **Use this copy**. The
 connection stores the path of the *active* copy, so later updates reach it without
 editing settings. Installation never signs in, configures a provider, runs a model
 or grants application access.
