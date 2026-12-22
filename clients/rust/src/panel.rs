@@ -91,11 +91,12 @@ pub fn panel_snapshot<B: PanelBackend>(backend: &B, refresh: bool) -> Result<Val
                 serde_json::to_value(client.provider_setup(&crate::ProviderSetupRequest::List)?)?;
         }
         if features.iter().any(|f| f == "provider-runtimes") {
-            state["runtimes"] = serde_json::to_value(client.provider_runtime(
-                &crate::ProviderRuntimeRequest::Status {
-                    kind: "codex".into(),
-                },
-            )?)?;
+            let mut managed = Vec::new();
+            for kind in crate::runtimes::PROVIDER_RUNTIME_KINDS {
+                let request = crate::ProviderRuntimeRequest::Status { kind: kind.into() };
+                managed.extend(client.provider_runtime(&request)?.runtimes);
+            }
+            state["runtimes"] = serde_json::to_value(managed)?;
         }
         state["canInvite"] = json!(
             features.iter().any(|f| f == "client-pairing")
@@ -222,13 +223,12 @@ pub async fn panel_snapshot_async<B: AsyncPanelBackend>(
             )?;
         }
         if features.iter().any(|f| f == "provider-runtimes") {
-            state["runtimes"] = serde_json::to_value(
-                client
-                    .provider_runtime(&crate::ProviderRuntimeRequest::Status {
-                        kind: "codex".into(),
-                    })
-                    .await?,
-            )?;
+            let mut managed = Vec::new();
+            for kind in crate::runtimes::PROVIDER_RUNTIME_KINDS {
+                let request = crate::ProviderRuntimeRequest::Status { kind: kind.into() };
+                managed.extend(client.provider_runtime(&request).await?.runtimes);
+            }
+            state["runtimes"] = serde_json::to_value(managed)?;
         }
         state["canInvite"] = json!(
             features.iter().any(|f| f == "client-pairing")

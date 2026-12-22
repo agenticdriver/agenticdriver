@@ -7,6 +7,7 @@ from typing import Any, Callable, Awaitable
 from .client import AgenticClient
 from .async_client import AsyncAgenticClient
 from ._errors import DriverError
+from .runtimes import RUNTIME_KINDS
 
 def provider_panel_script() -> bytes:
     return files("agenticdriver").joinpath("static/provider-panel.js").read_bytes()
@@ -35,7 +36,7 @@ class ProviderPanel:
         if "provider-management" in features:
             state["management"] = client.management()
             if "provider-setup" in features: state["setup"] = client.provider_setup({"action": "list"})
-            if "provider-runtimes" in features: state["runtimes"] = client.provider_runtime({"action": "status", "kind": "codex"})
+            if "provider-runtimes" in features: state["runtimes"] = [runtime for kind in RUNTIME_KINDS for runtime in client.provider_runtime({"action": "status", "kind": kind})["runtimes"]]
             state["canInvite"] = bool(state.get("connection", {}).get("url") and "client-pairing" in features)
         return state
 
@@ -85,7 +86,7 @@ class AsyncProviderPanel:
         if "provider-management" in features:
             state["management"] = await client.management()
             if "provider-setup" in features: state["setup"] = await client.provider_setup({"action": "list"})
-            if "provider-runtimes" in features: state["runtimes"] = await client.provider_runtime({"action": "status", "kind": "codex"})
+            if "provider-runtimes" in features: state["runtimes"] = [runtime for kind in RUNTIME_KINDS for runtime in (await client.provider_runtime({"action": "status", "kind": kind}))["runtimes"]]
             state["canInvite"] = bool(state.get("connection", {}).get("url") and "client-pairing" in features)
         return state
 

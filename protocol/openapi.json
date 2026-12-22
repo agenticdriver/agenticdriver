@@ -881,8 +881,8 @@
     },
     "/v1/management/runtimes": {
       "post": {
-        "summary": "Inspect, install or cancel a host-reviewed native runtime",
-        "description": "Requires provider-runtimes and manageProviders. Only fixed official release artifacts are accepted. Installation is separate from sign-in, provider configuration and model execution. Cancellation belongs to the initiating credential.",
+        "summary": "Inspect, install, update or roll back a managed vendor CLI",
+        "description": "Requires provider-runtimes and manageProviders. The host selects versions, URLs and paths; a request cannot. A version becomes active only after its published checksum and the adapter's controls pass. Runtime actions never sign in, change a provider or start a model run. Cancellation belongs to the initiating credential.",
         "requestBody": {
           "required": true,
           "content": {
@@ -895,7 +895,7 @@
         },
         "responses": {
           "200": {
-            "description": "Runtime status or scheduled installation progress; host-local executable path only after verification",
+            "description": "State of the requested runtime, with the host-local path of its active version",
             "content": {
               "application/json": {
                 "schema": {
@@ -3195,7 +3195,22 @@
             "type": "object",
             "properties": {
               "action": { "type": "string", "const": "status" },
-              "kind": { "type": "string", "const": "codex" }
+              "kind": {
+                "type": "string",
+                "enum": ["codex", "claude-code", "antigravity"]
+              }
+            },
+            "required": ["action", "kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": { "type": "string", "const": "check" },
+              "kind": {
+                "type": "string",
+                "enum": ["codex", "claude-code", "antigravity"]
+              }
             },
             "required": ["action", "kind"],
             "additionalProperties": false
@@ -3204,7 +3219,10 @@
             "type": "object",
             "properties": {
               "action": { "type": "string", "const": "install" },
-              "kind": { "type": "string", "const": "codex" }
+              "kind": {
+                "type": "string",
+                "enum": ["codex", "claude-code", "antigravity"]
+              }
             },
             "required": ["action", "kind"],
             "additionalProperties": false
@@ -3212,8 +3230,48 @@
           {
             "type": "object",
             "properties": {
+              "action": { "type": "string", "const": "update" },
+              "kind": {
+                "type": "string",
+                "enum": ["codex", "claude-code", "antigravity"]
+              }
+            },
+            "required": ["action", "kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": { "type": "string", "const": "rollback" },
+              "kind": {
+                "type": "string",
+                "enum": ["codex", "claude-code", "antigravity"]
+              }
+            },
+            "required": ["action", "kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": { "type": "string", "const": "configure" },
+              "kind": {
+                "type": "string",
+                "enum": ["codex", "claude-code", "antigravity"]
+              },
+              "automaticUpdates": { "type": "boolean" }
+            },
+            "required": ["action", "kind", "automaticUpdates"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
               "action": { "type": "string", "const": "cancel" },
-              "kind": { "type": "string", "const": "codex" },
+              "kind": {
+                "type": "string",
+                "enum": ["codex", "claude-code", "antigravity"]
+              },
               "id": {
                 "type": "string",
                 "format": "uuid",
@@ -3229,7 +3287,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "version": { "type": "number", "const": 1 },
+          "version": { "type": "number", "const": 2 },
           "runtimes": {
             "minItems": 1,
             "maxItems": 1,
@@ -3237,49 +3295,114 @@
             "items": {
               "type": "object",
               "properties": {
-                "kind": { "type": "string", "const": "codex" },
-                "version": { "type": "string", "const": "0.157.0" },
+                "kind": {
+                  "type": "string",
+                  "enum": ["codex", "claude-code", "antigravity"]
+                },
                 "platform": { "type": "string", "const": "linux-x64" },
-                "phase": {
+                "active": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}$"
+                    },
+                    "binary": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    }
+                  },
+                  "required": ["version", "binary"]
+                },
+                "previous": {
                   "type": "string",
-                  "enum": [
-                    "missing",
-                    "downloading",
-                    "verifying",
-                    "installed",
-                    "failed",
-                    "cancelled"
-                  ]
+                  "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}$"
                 },
-                "archiveSha256": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
+                "latest": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}$"
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": ["version", "since"]
                 },
-                "downloadBytes": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "totalBytes": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "canCancel": { "type": "boolean" },
-                "id": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                "updatedAt": {
+                "checkedAt": {
                   "type": "string",
                   "format": "date-time",
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                 },
-                "binary": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 4096
+                "automaticUpdates": { "type": "boolean" },
+                "attempt": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "phase": {
+                      "type": "string",
+                      "enum": [
+                        "downloading",
+                        "verifying",
+                        "checking",
+                        "installed",
+                        "failed",
+                        "cancelled"
+                      ]
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}$"
+                    },
+                    "downloadBytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "totalBytes": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "canCancel": { "type": "boolean" },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "message": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        }
+                      },
+                      "required": ["code", "message"]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "phase",
+                    "downloadBytes",
+                    "canCancel",
+                    "updatedAt"
+                  ]
                 },
                 "error": {
                   "type": "object",
@@ -3298,16 +3421,7 @@
                   "required": ["code", "message"]
                 }
               },
-              "required": [
-                "kind",
-                "version",
-                "platform",
-                "phase",
-                "archiveSha256",
-                "downloadBytes",
-                "totalBytes",
-                "canCancel"
-              ]
+              "required": ["kind", "platform", "automaticUpdates"]
             }
           }
         },

@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AgenticDriver } from "../src/driver.js";
 import { DriverError } from "../src/errors.js";
 import {
   checkedCli,
@@ -24,6 +25,7 @@ import {
   restrictions,
   workspaceControls,
 } from "../src/providers/codex-controls.js";
+import { codexAppServer } from "../src/providers/codex-app-server.js";
 import { codexCliFailure } from "../src/providers/codex-cli-errors.js";
 
 const posix = { skip: process.platform === "win32" };
@@ -232,4 +234,26 @@ test("only Codex's own too-old diagnostic asks for an upgrade", () => {
     codexCliFailure("Notes say one model requires a newer version of Codex."),
     undefined,
   );
+});
+
+test("the host learns which connection failed on its CLI version, and when runs settle", async () => {
+  const failures: string[][] = [];
+  const driver = new AgenticDriver({
+    // A generic executable, refused by its version output.
+    providers: [codexAppServer({ id: "old-codex", binary: process.execPath })],
+    onRunFailed: (...failure) => failures.push(failure),
+  });
+  const events = [];
+  for await (const event of driver.stream({
+    provider: "old-codex",
+    model: "gpt-6-luna",
+    input: "Summarise the release thread in two sentences.",
+  })) {
+    if (event.type === "run.started") assert.equal(driver.activeRuns, 1);
+    events.push(event.type);
+  }
+  assert.equal(events.at(-1), "run.failed");
+  assert.equal(events.filter((type) => type === "run.started").length, 1);
+  assert.deepEqual(failures, [["old-codex", "CLI_UPGRADE_REQUIRED"]]);
+  assert.equal(driver.activeRuns, 0);
 });

@@ -106,11 +106,15 @@ func (p *ProviderPanel) Snapshot(ctx context.Context, refresh bool) (map[string]
 			state["setup"] = attempts
 		}
 		if runtimes {
-			runtime, err := client.ProviderRuntime(ctx, ProviderRuntimeRequest{Action: "status", Kind: "codex"})
-			if err != nil {
-				return nil, err
+			managed := []ProviderRuntimeInfo{}
+			for _, kind := range ProviderRuntimeKinds {
+				snapshot, err := client.ProviderRuntime(ctx, ProviderRuntimeRequest{Action: "status", Kind: kind})
+				if err != nil {
+					return nil, err
+				}
+				managed = append(managed, snapshot.Runtimes...)
 			}
-			state["runtimes"] = runtime
+			state["runtimes"] = managed
 		}
 		state["canInvite"] = pairing && connection != nil && connection.URL != ""
 	}

@@ -719,9 +719,9 @@ const document = {
     },
     "/v1/management/runtimes": {
       post: {
-        summary: "Inspect, install or cancel a host-reviewed native runtime",
+        summary: "Inspect, install, update or roll back a managed vendor CLI",
         description:
-          "Requires provider-runtimes and manageProviders. Only fixed official release artifacts are accepted. Installation is separate from sign-in, provider configuration and model execution. Cancellation belongs to the initiating credential.",
+          "Requires provider-runtimes and manageProviders. The host selects versions, URLs and paths; a request cannot. A version becomes active only after its published checksum and the adapter's controls pass. Runtime actions never sign in, change a provider or start a model run. Cancellation belongs to the initiating credential.",
         requestBody: {
           required: true,
           content: {
@@ -731,7 +731,7 @@ const document = {
         responses: {
           "200": {
             description:
-              "Runtime status or scheduled installation progress; host-local executable path only after verification",
+              "State of the requested runtime, with the host-local path of its active version",
             content: {
               "application/json": { schema: ref("ProviderRuntimeSnapshot") },
             },

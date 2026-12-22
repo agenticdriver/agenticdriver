@@ -119,6 +119,8 @@ export interface DriverOptions {
   onUsage?: (record: UsageRecord) => Promise<void> | void;
   usage?: UsageOptions;
   onTelemetryError?: (error: unknown) => void;
+  /** Host maintenance signal, after the run's terminal event. It cannot replay a run. */
+  onRunFailed?: (provider: string, code: string) => void;
   /** Host limits always win over larger caller limits. */
   limits?: {
     maxSteps?: number;
@@ -151,6 +153,7 @@ export class AgenticDriver {
   private readonly contextOptions: ReturnType<typeof contextPolicy>;
   private readonly ingestionOptions: ReturnType<typeof ingestionPolicy>;
   private readonly activeOperations = new Set<string>();
+  private running = 0;
   private readonly providers = new Map<string, ProviderAdapter>();
   private readonly tools = new Map<
     string,
@@ -244,6 +247,11 @@ export class AgenticDriver {
     for (const provider of providers)
       this.providers.set(provider.info.id, provider);
     this.usagePolicy = policy;
+  }
+
+  /** Runs that have not settled, including those waiting for admission or approval. */
+  get activeRuns(): number {
+    return this.running;
   }
 
   get supportsApplicationTools(): boolean {
@@ -1016,6 +1024,8 @@ export class AgenticDriver {
       },
       options.diagnostics,
     );
+    let failureCode: string | undefined;
+    this.running++;
     try {
       signal.throwIfAborted();
       if (!options.admission && this.scheduler)
@@ -1458,6 +1468,7 @@ export class AgenticDriver {
     } catch (error) {
       status = signal.aborted ? "cancelled" : "failed";
       const cause = publicError(error, signal);
+      if (status === "failed") failureCode = cause.code;
       // Admission/cancellation can settle after a durable claim but before its
       // first event. Record a complete rejection, not an uncertain operation.
       if (!sequence)
@@ -1488,6 +1499,13 @@ export class AgenticDriver {
         error: failure.toJSON(),
       });
     } finally {
+      this.running--;
+      if (failureCode)
+        try {
+          this.options.onRunFailed?.(request.provider, failureCode);
+        } catch {
+          /* Never replace the run outcome. */
+        }
       diagnostic?.finish(status);
       admission?.release();
       clearTimeout(timer);

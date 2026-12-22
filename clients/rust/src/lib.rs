@@ -35,7 +35,8 @@ pub use management::{
     ProviderDefinition,
 };
 pub use runtimes::{
-    ProviderRuntimeError, ProviderRuntimeInfo, ProviderRuntimeRequest, ProviderRuntimeSnapshot,
+    ProviderRuntimeActive, ProviderRuntimeAttempt, ProviderRuntimeError, ProviderRuntimeInfo,
+    ProviderRuntimeLatest, ProviderRuntimeRequest, ProviderRuntimeSnapshot, PROVIDER_RUNTIME_KINDS,
 };
 pub use setup::{
     ProviderSetupAccount, ProviderSetupAttempt, ProviderSetupConfig, ProviderSetupError,

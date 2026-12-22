@@ -16,7 +16,11 @@ import type {
   ProviderSetupRequest,
   ProviderSetupSnapshot,
 } from "./setup-types.js";
-import type { ProviderRuntimeRequest } from "./runtime-types.js";
+import type {
+  ProviderRuntimeInfo,
+  ProviderRuntimeKind,
+  ProviderRuntimeRequest,
+} from "./runtime-types.js";
 import { matchesRuntimeResponse } from "./runtime-validation.js";
 export type { ProviderPanelState, PanelRequest } from "./panel.js";
 export type ProviderPanelTransport = (
@@ -101,6 +105,15 @@ const categories: Record<string, string> = {
   api: "API account",
   compatible: "Custom endpoint",
 };
+const runtimeRunning = (runtime: ProviderRuntimeInfo) =>
+  ["downloading", "verifying", "checking"].includes(
+    runtime.attempt?.phase ?? "",
+  );
+function newerVersion(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((version) => version.split(".").map(Number));
+  const at = x!.findIndex((part, index) => part !== y![index]);
+  return at !== -1 && x![at]! > y![at]!;
+}
 const signInInteractions = new Set(["device-code", "browser-code"]);
 const setupInteractions = new Set([
   ...signInInteractions,
@@ -147,7 +160,7 @@ const css = `
 :host{--ad-bg:#252a3b;--ad-surface:#2c3245;--ad-field:#222737;--ad-line:#3a4157;--ad-fg:#e9ecf5;--ad-muted:#a6aec4;--ad-accent:#a6b6ff;--ad-good:#9ddbc2;display:block;color:var(--ad-fg);font:14px/1.5 system-ui,sans-serif;color-scheme:dark}
 :host([theme=light]){--ad-bg:#fafbff;--ad-surface:#f0f2f9;--ad-field:#fff;--ad-line:#d8deee;--ad-fg:#202839;--ad-muted:#5d6980;--ad-accent:#3e52b6;--ad-good:#237a59;color-scheme:light}
 *{box-sizing:border-box}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.45}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--ad-accent);outline-offset:3px}button{color:inherit;border:1px solid var(--ad-line);border-radius:8px;background:transparent;padding:7px 12px}button:hover:enabled{background:var(--ad-surface)}button.primary{background:var(--ad-accent);color:var(--ad-bg);border-color:transparent;font-weight:650}button.primary:hover:enabled{filter:brightness(1.08)}.quiet{border:0;padding:5px 8px}.shell{background:var(--ad-bg);border:1px solid var(--ad-line);border-radius:18px;overflow:hidden;min-height:460px;max-width:1320px;margin:auto}.top{padding:22px 26px;display:flex;justify-content:space-between;gap:16px;align-items:center;border-bottom:1px solid var(--ad-line)}.eyebrow{font-size:10px;font-weight:700;letter-spacing:.16em;color:var(--ad-muted);text-transform:uppercase}.top h2{font-size:20px;letter-spacing:-.025em;margin:4px 0 0;font-weight:600}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.pill{font-size:11px;border:1px solid var(--ad-line);border-radius:20px;padding:3px 9px;color:var(--ad-muted);white-space:nowrap}.live{color:var(--ad-good)}.layout{display:grid;grid-template-columns:252px minmax(0,1fr);min-height:480px}.sidebar{background:color-mix(in srgb,var(--ad-surface) 45%,transparent);border-right:1px solid var(--ad-line);padding:12px}.side-label{font-size:11px;color:var(--ad-muted);padding:10px 10px 14px;text-transform:uppercase;letter-spacing:.07em}.provider{display:flex;align-items:center;border:1px solid transparent;border-radius:11px;margin:3px 0;padding:5px;gap:3px}.provider.selected{background:var(--ad-surface);border-color:var(--ad-line)}.provider button.select{display:flex;gap:12px;align-items:center;flex:1;min-width:0;text-align:left;border:0;padding:10px 6px}.avatar{width:32px;height:32px;flex-shrink:0;display:grid;place-items:center;font-size:13px;font-weight:650;color:var(--ad-accent);background:var(--ad-field);border-radius:9px}.avatar img,.avatar svg{width:24px;height:24px;object-fit:contain}.brand-mark{color:var(--ad-fg);background:transparent}.icon-preferences{margin-bottom:20px}.icon-preferences>p{padding:0 18px}.provider-copy{min-width:0}.provider-copy strong{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.provider-copy small{font-size:11px;color:var(--ad-muted);display:block}.switch{width:32px;height:19px;flex:0 0 32px;padding:2px!important;border:0;border-radius:18px;background:var(--ad-line);position:relative}.switch:before{content:"";width:15px;height:15px;display:block;border-radius:50%;background:var(--ad-muted)}.switch[aria-checked=true]{background:var(--ad-accent)}.switch[aria-checked=true]:before{background:var(--ad-bg);margin-left:13px}.detail{padding:26px 30px;min-width:0}.detail-head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:20px}.detail-head>div{min-width:0;overflow-wrap:anywhere}.detail-head h3{font-size:19px;margin:0;font-weight:600}.muted{color:var(--ad-muted)}.small{font-size:12px}.tabs{display:flex;gap:4px;border-bottom:1px solid var(--ad-line);margin:22px 0}.tabs button{border:0;border-radius:0;padding:10px 16px;color:var(--ad-muted);border-bottom:2px solid transparent}.tabs button[aria-selected=true]{color:var(--ad-accent);border-bottom-color:var(--ad-accent)}.group{border:1px solid var(--ad-line);border-radius:12px;overflow:hidden;margin:14px 0}.field{display:grid;grid-template-columns:minmax(130px,1fr) minmax(160px,1fr);gap:20px;padding:16px 18px;align-items:center}.field+.field{border-top:1px solid var(--ad-line)}.field label{font-weight:550;display:block}.hint{color:var(--ad-muted);font-size:12px;font-weight:400;margin:4px 0 0}input,select,textarea{border:1px solid var(--ad-line);border-radius:8px;padding:8px 10px;background:var(--ad-field);color:var(--ad-fg);width:100%;min-width:0}input:disabled{opacity:.65}input[type=checkbox]{width:16px;height:16px;accent-color:var(--ad-accent)}textarea{resize:vertical;min-height:90px}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.model-access{flex-wrap:wrap}.model-access .inline{white-space:nowrap}.model-toolbar{margin-bottom:12px;display:flex;gap:14px;align-items:center}.model-toolbar input{max-width:260px}.models{border-top:1px solid var(--ad-line);margin-top:14px}.model{display:flex;align-items:center;gap:8px;padding:11px 0;border-bottom:1px solid var(--ad-line)}.model.hidden-model{opacity:.65}.model .model-name{flex:1;min-width:0;text-align:left;border:0;font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;padding:4px}.model .star{font-size:18px;width:27px;padding:2px;border:0}.star.favorite{color:#e9c979}.icon-button{font-size:12px;padding:3px 6px}.section-label{font-size:12px;color:var(--ad-muted);margin:22px 0 10px}.notice{border:1px solid var(--ad-line);border-radius:10px;padding:12px 15px;color:var(--ad-muted);font-size:12px;margin:12px 0}.error{border-color:#b5727c;color:#f2b7bf;margin:16px 24px}.success{color:var(--ad-good)}.empty{max-width:840px;margin:auto;padding:40px 32px}.empty h3{font-size:28px;line-height:1.25;letter-spacing:-.035em;margin:10px 0}.empty p{max-width:570px;color:var(--ad-muted)}.setup-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:26px}.setup-card{background:var(--ad-surface);border:1px solid var(--ad-line);border-radius:12px;padding:22px}.setup-card h4{font-size:15px;margin:4px 0 10px}.setup-code-label{display:block;margin:16px 0 6px;font-weight:550}.setup-code{display:flex;flex-wrap:wrap;align-items:stretch;gap:10px;margin:0 0 8px}.setup-code input{max-width:340px}.step{font-size:11px;color:var(--ad-accent);font-weight:600}.command{font:12px/1.6 ui-monospace,monospace;background:var(--ad-field);border-radius:8px;padding:12px;margin:14px 0;white-space:pre-wrap;overflow-wrap:anywhere}.connect-form{margin:24px 0}.connect-form label{display:block;margin-bottom:8px;font-weight:550}.connect-form textarea{font:12px/1.6 ui-monospace,monospace}.footer{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-top:18px}.inline{display:flex;align-items:center;gap:8px}.host-label{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.links{margin-top:24px;padding-top:18px;border-top:1px solid var(--ad-line)}.connections{padding:10px 0;border-bottom:1px solid var(--ad-line);display:flex;justify-content:space-between;gap:16px}.connection-meta{font-size:11px;color:var(--ad-muted);overflow-wrap:anywhere}.new-provider{border:1px dashed var(--ad-line);width:100%;margin-top:15px;text-align:left}.save-row{justify-content:flex-end}.loading{padding:50px;text-align:center;color:var(--ad-muted)}
-.runtime-install{margin:16px 24px}.detail .runtime-install{margin:16px 0}.runtime-install progress{width:100%;accent-color:var(--ad-accent);margin-top:12px}.runtime-install>.row{flex-wrap:wrap}.runtime-install strong{color:var(--ad-fg)}
+.runtime-install{margin:16px 24px}.detail .runtime-install{margin:16px 0}.runtime-install progress{width:100%;accent-color:var(--ad-accent);margin-top:12px}.runtime-install>.row{flex-wrap:wrap}.runtime-install strong{color:var(--ad-fg)}.runtime-install>.row .hint{margin:0}.runtime-install p[role=alert]{color:var(--ad-fg);margin:12px 0 0}.runtime-automatic{display:flex;gap:12px;align-items:flex-start;margin-top:14px;color:var(--ad-fg)}.runtime-automatic .hint{margin:2px 0 0}
 .setup-host{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;border:1px solid var(--ad-line);border-radius:10px;padding:12px 16px;margin-bottom:22px;overflow-wrap:anywhere}.setup-host .hint{flex-basis:100%}.setup-host .small{overflow-wrap:anywhere;min-width:0}.provider-catalog{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}.provider-choice,.method-choice{display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;padding:16px}.provider-choice strong{font-size:15px}.provider-choice .hint{margin-top:auto;padding-top:8px}.method-list{display:grid;gap:10px;margin:18px 0}.method-choice.chosen{border-color:var(--ad-accent);background:var(--ad-surface)}.method-choice strong:before{content:"○";margin-right:8px;color:var(--ad-muted)}.method-choice.chosen strong:before{content:"●";color:var(--ad-accent)}.setup-title h4{font-size:20px;margin:3px 0}.advanced summary{cursor:pointer;color:var(--ad-muted);padding:8px 0}.advanced .group{margin-top:6px}.hint a{color:var(--ad-accent);white-space:normal}
 @media(max-width:760px){.connection-facts{grid-template-columns:1fr}.provider-catalog{grid-template-columns:1fr}.setup-title{flex-wrap:wrap}.top{padding:18px;align-items:flex-start;flex-wrap:wrap}.layout{grid-template-columns:1fr}.sidebar{border-right:0;border-bottom:1px solid var(--ad-line);display:flex;gap:6px;overflow:auto;align-items:center}.side-label{display:none}.provider{flex:0 0 205px;min-width:0}.new-provider{width:auto;white-space:nowrap;margin:0}.detail{padding:22px 18px}.field{grid-template-columns:1fr;gap:9px;padding:14px}.setup-grid{grid-template-columns:1fr}.empty{padding:26px 20px}.empty h3{font-size:25px}.host-label{max-width:180px}.model{gap:3px}.model-toolbar{align-items:flex-start;flex-wrap:wrap}.model .model-name{font-size:11px}.footer{flex-wrap:wrap}}
 `;
@@ -312,7 +325,7 @@ export function registerProviderPanel(
           sequence === this.runtimeSequence &&
           this.state
         )
-          this.state.runtimes = raw;
+          this.setRuntime(raw.runtimes[0]!);
       } finally {
         if (
           generation === this.generation &&
@@ -324,15 +337,18 @@ export function registerProviderPanel(
         }
       }
     }
+    private managedRuntime(kind?: string) {
+      return this.state?.runtimes?.find((runtime) => runtime.kind === kind);
+    }
+    private setRuntime(runtime: ProviderRuntimeInfo) {
+      this.state!.runtimes = this.state!.runtimes?.map((current) =>
+        current.kind === runtime.kind ? runtime : current,
+      );
+    }
     private armRuntimePoll() {
       clearTimeout(this.runtimeTimer);
-      if (
-        !this.isConnected ||
-        !this.state?.runtimes?.runtimes.some((r) =>
-          ["downloading", "verifying"].includes(r.phase),
-        )
-      )
-        return;
+      const running = this.state?.runtimes?.find(runtimeRunning);
+      if (!this.isConnected || !running) return;
       this.runtimeTimer = setTimeout(async () => {
         if (this.busy) {
           this.armRuntimePoll();
@@ -343,7 +359,7 @@ export function registerProviderPanel(
         try {
           const request: ProviderRuntimeRequest = {
             action: "status",
-            kind: "codex",
+            kind: running.kind,
           };
           const result = await this.call({ action: "runtime", request });
           if (!matchesRuntimeResponse(result, request))
@@ -354,7 +370,7 @@ export function registerProviderPanel(
             !this.state
           )
             return;
-          this.state.runtimes = result;
+          this.setRuntime(result.runtimes[0]!);
           this.render();
           this.armRuntimePoll();
         } catch (error) {
@@ -752,40 +768,47 @@ export function registerProviderPanel(
         return;
       }
       if (action === "confirm-remove") return this.removeProvider();
-      if (action === "runtime-install" || action === "runtime-check")
+      const runtimeKind = button.dataset.kind as ProviderRuntimeKind;
+      if (
+        action === "runtime-install" ||
+        action === "runtime-update" ||
+        action === "runtime-rollback" ||
+        action === "runtime-check"
+      )
         return this.runtimeRequest({
-          action: action === "runtime-install" ? "install" : "status",
-          kind: "codex",
+          action: action.slice("runtime-".length) as
+            "install" | "update" | "rollback" | "check",
+          kind: runtimeKind,
+        });
+      if (action === "runtime-automatic")
+        return this.runtimeRequest({
+          action: "configure",
+          kind: runtimeKind,
+          automaticUpdates: button.getAttribute("aria-checked") !== "true",
         });
       if (action === "runtime-cancel" && button.dataset.id)
         return this.runtimeRequest({
           action: "cancel",
-          kind: "codex",
+          kind: runtimeKind,
           id: button.dataset.id,
         });
-      if (
-        action === "runtime-use" &&
-        this.adding &&
-        this.draft?.kind === "codex"
-      ) {
+      if (action === "runtime-use" && this.draft?.kind === runtimeKind) {
         const generation = this.generation,
           draft = this.draft;
-        await this.runtimeRequest({ action: "status", kind: "codex" });
+        await this.runtimeRequest({ action: "status", kind: runtimeKind });
         if (
           generation !== this.generation ||
           !this.isConnected ||
-          !this.adding ||
           this.draft !== draft
         )
           return;
-        const runtime = this.state?.runtimes?.runtimes[0];
-        if (runtime?.phase !== "installed" || !runtime.binary)
-          throw new Error(
-            "The managed runtime is unavailable. Check its installation first.",
-          );
-        draft.binary = runtime.binary;
-        this.message =
-          "Managed Codex runtime selected for this new connection. Sign-in starts only when you choose Start sign-in.";
+        const binary = this.managedRuntime(runtimeKind)?.active?.binary;
+        if (!binary)
+          throw new Error("The managed copy is unavailable. Install it first.");
+        draft.binary = binary;
+        this.message = this.adding
+          ? "Managed copy selected for this new connection."
+          : "Managed copy selected. Save settings to use it.";
         this.render();
         return;
       }
@@ -1295,27 +1318,78 @@ export function registerProviderPanel(
       const origin = parsed.host;
       return `<p>Open the sign-in page on <strong>${escape(origin)}</strong>, then paste the code it shows.</p><a href="${escape(url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open sign-in page ↗</a><label class="setup-code-label" for="setup-code-${escape(id)}">Code from the sign-in page</label><div class="setup-code"><input id="setup-code-${escape(id)}" data-field="setup-code" data-id="${escape(id)}" placeholder="Paste the code here" value="${escape(this.setupCodes.get(id) ?? "")}" type="password" autocomplete="off" spellcheck="false" ${this.busy ? "disabled" : ""}><button class="primary" data-action="setup-submit" data-id="${escape(id)}" ${this.busy ? "disabled" : ""}>Submit code</button></div><p class="hint">The code is sent once to the connected host and never shown again. Sign in only if you started this connection.</p>`;
     }
-    private runtimeCard(setup = false): string {
-      const runtime = this.state?.runtimes?.runtimes[0];
+    /** One vendor CLI kept by the host: its version, updates and what went wrong. */
+    private runtimeCard(kind?: string): string {
+      const runtime = this.managedRuntime(kind);
       if (!runtime) return "";
-      const active = ["downloading", "verifying"].includes(runtime.phase);
-      if (!setup && !active) return "";
-      const statuses: Record<string, string> = {
-        missing: "Install the Codex runtime",
-        downloading: "Downloading Codex",
-        verifying: "Checking the runtime",
-        installed: "Codex runtime installed",
-        failed: "Runtime installation needs attention",
-        cancelled: "Installation cancelled",
+      const { active, latest, attempt } = runtime,
+        name = labels[runtime.kind]!,
+        running = runtimeRunning(runtime),
+        outdated =
+          active && latest && newerVersion(latest.version, active.version),
+        failed = attempt?.phase === "failed" ? attempt.error : undefined,
+        disabled = this.busy ? "disabled" : "";
+      const button = (action: string, label: string, primary = false) =>
+        `<button ${primary ? 'class="primary"' : ""} data-action="runtime-${action}" data-kind="${runtime.kind}" ${disabled}>${escape(label)}</button>`;
+      // The live Antigravity adapter still needs its older command.
+      const usable = runtime.kind !== "antigravity",
+        selected =
+          this.draft?.kind === runtime.kind &&
+          active !== undefined &&
+          this.draft.binary === active.binary;
+      const facts = [
+        latest
+          ? outdated || !active
+            ? `Latest version ${latest.version}`
+            : "Up to date"
+          : "",
+        runtime.checkedAt
+          ? `Last checked ${new Date(runtime.checkedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`
+          : "Not checked for updates yet",
+      ].filter(Boolean);
+      const phases: Record<string, string> = {
+        downloading: attempt?.totalBytes
+          ? `Downloading ${attempt.version} · ${Math.floor((attempt.downloadBytes / attempt.totalBytes) * 100)}%`
+          : "Looking up the latest release",
+        verifying: `Verifying ${attempt?.version}`,
+        checking: `Checking that ${attempt?.version} keeps this host's restrictions`,
       };
-      const selected =
-        this.draft?.kind === "codex" &&
-        this.draft.binary === runtime.binary &&
-        runtime.binary;
-      const percent = Math.floor(
-        (runtime.downloadBytes / runtime.totalBytes) * 100,
-      );
-      return `<section class="notice runtime-install" aria-label="Managed Codex runtime"><div class="row"><strong>${escape(statuses[runtime.phase])}</strong><span class="hint">${escape(runtime.version)} · ${escape(runtime.platform)}</span></div><p class="hint">The runtime uses AgenticDriver's private directory on ${escape(this.state?.connection?.label ?? "the connected host")}. Your existing CLI and accounts stay in place.</p>${active ? `<progress aria-label="Codex download" max="${runtime.totalBytes}" value="${runtime.downloadBytes}"></progress><p class="hint" role="status">${runtime.phase === "verifying" ? "Download complete. Verifying the release and executable." : `${percent}% downloaded`}</p>` : ""}${runtime.error ? `<p role="alert">${escape(runtime.error.message)}</p>` : ""}<div class="footer"><span class="hint">${selected ? "Selected for this new connection." : "Installation does not sign in, run a model or change application access."}</span><div class="actions">${active ? (runtime.canCancel && runtime.id ? `<button data-action="runtime-cancel" data-id="${escape(runtime.id)}" ${this.busy ? "disabled" : ""}>Cancel installation</button>` : '<span class="hint">Started by another connection</span>') : runtime.phase === "installed" ? (setup && !selected ? `<button data-action="runtime-use" ${this.busy ? "disabled" : ""}>Use for this connection</button>` : "") : `<button data-action="runtime-install" ${this.busy || runtime.error?.code === "RUNTIME_DAMAGED" || runtime.error?.code === "RUNTIME_STORE_UNSAFE" || runtime.error?.code === "RUNTIME_CLEANUP_FAILED" ? "disabled" : ""}>${runtime.phase === "missing" ? "Install Codex 0.157.0" : "Retry installation"}</button>`}<button data-action="runtime-check" ${this.busy ? "disabled" : ""}>Check runtime</button></div></div></section>`;
+      const progress =
+        running && attempt
+          ? `<progress aria-label="${escape(name)} installation" ${attempt.totalBytes ? `max="${attempt.totalBytes}" value="${attempt.downloadBytes}"` : ""}></progress><p class="hint" role="status">${escape(phases[attempt.phase]!)}</p>`
+          : "";
+      const problem = failed
+        ? `<p role="alert"><strong>${attempt!.version ? `Version ${escape(attempt!.version)} was not installed.` : "Nothing was installed."}</strong> ${escape(failed.message)}${active ? ` Version ${escape(active.version)} stays in use.` : ""}</p>`
+        : attempt?.phase === "cancelled"
+          ? '<p class="hint" role="status">Installation cancelled.</p>'
+          : "";
+      const actions = running
+        ? attempt!.canCancel
+          ? `<button data-action="runtime-cancel" data-kind="${runtime.kind}" data-id="${escape(attempt!.id)}" ${disabled}>Cancel</button>`
+          : `<span class="hint">Started by the host or another connection</span>`
+        : [
+            active || runtime.error ? button("check", "Check for updates") : "",
+            runtime.previous
+              ? button("rollback", `Roll back to ${runtime.previous}`)
+              : "",
+            active && usable && this.draft?.kind === runtime.kind && !selected
+              ? button("use", "Use for this connection", !outdated)
+              : "",
+            active || runtime.error
+              ? outdated || !latest || runtime.error
+                ? button("update", "Update now", true)
+                : ""
+              : button(
+                  "install",
+                  failed ? "Try again" : `Install ${name}`,
+                  true,
+                ),
+          ].join("");
+      return `<section class="notice runtime-install" aria-label="Managed ${escape(name)} copy"><div class="row"><strong>Managed ${escape(name)}${active ? ` ${escape(active.version)}` : ""}</strong><span class="hint">${escape(facts.join(" · "))}</span></div><p class="hint">A private copy on ${escape(this.state?.connection?.label ?? "the connected host")}. The ${escape(name)} installed there and its accounts stay as they are.${usable ? "" : " Connections cannot use this copy yet."}</p>${progress}${runtime.error ? `<p role="alert">${escape(runtime.error.message)}</p>` : ""}${problem}${
+        active
+          ? `<div class="runtime-automatic"><button class="switch" role="switch" aria-label="Automatic ${escape(name)} updates" aria-checked="${runtime.automaticUpdates}" data-action="runtime-automatic" data-kind="${runtime.kind}" ${disabled}></button><div><span>Automatic updates</span><p class="hint">${runtime.automaticUpdates ? "Installs a release once it is a day old and nothing is running, or at once when a run fails because this version is too old." : "Off. New releases are shown here and installed only when you choose."}</p></div></div>`
+          : ""
+      }<div class="footer"><span class="hint">${selected ? "Used by this connection." : ""}</span><div class="actions">${actions}</div></div></section>`;
     }
     private setupProvider(): string {
       const definitions = this.definitions(),
@@ -1433,7 +1507,7 @@ export function registerProviderPanel(
           : method?.credentialOwner === "host"
             ? "Credentials are resolved privately by the connected host."
             : "No credentials are needed.";
-      return `${host}<div class="row setup-title"><div><span class="eyebrow">${escape(categories[definition.category])}</span><h4 tabindex="-1" data-field="method-heading">${escape(definition.name)}</h4><span class="hint">${escape(definition.protocol)}</span></div><button data-action="back-providers">Change provider</button></div><div class="method-list" aria-label="Connection methods">${methods}</div>${p.kind === "codex" ? this.runtimeCard(true) : ""}${definition.requirements ? `<div class="notice">${escape(definition.requirements)}</div>` : ""}<p class="hint">${owner} ${helpLink(definition.docsUrl)}</p><div class="group">${fields}</div><details class="advanced"><summary>Advanced settings</summary><div class="group">${advanced}</div></details><div class="notice">All models are allowed by default for this instance. You can add connection overrides in Models. Application execution grants stay separate. ${signInInteractions.has(method?.interaction ?? "") ? "Sign-in verifies the account; models remain untested until you explicitly run them." : "Saving does not run a model or verify account access."}</div><div class="footer"><button data-action="cancel-add">Cancel</button><button class="primary" data-action="connect-provider" ${this.busy || !method || !setupInteractions.has(method.interaction) ? "disabled" : ""}>${this.busy ? "Saving…" : signInInteractions.has(method?.interaction ?? "") ? "Start sign-in" : "Save connection"}</button></div>`;
+      return `${host}<div class="row setup-title"><div><span class="eyebrow">${escape(categories[definition.category])}</span><h4 tabindex="-1" data-field="method-heading">${escape(definition.name)}</h4><span class="hint">${escape(definition.protocol)}</span></div><button data-action="back-providers">Change provider</button></div><div class="method-list" aria-label="Connection methods">${methods}</div>${this.runtimeCard(p.kind)}${definition.requirements ? `<div class="notice">${escape(definition.requirements)}</div>` : ""}<p class="hint">${owner} ${helpLink(definition.docsUrl)}</p><div class="group">${fields}</div><details class="advanced"><summary>Advanced settings</summary><div class="group">${advanced}</div></details><div class="notice">All models are allowed by default for this instance. You can add connection overrides in Models. Application execution grants stay separate. ${signInInteractions.has(method?.interaction ?? "") ? "Sign-in verifies the account; models remain untested until you explicitly run them." : "Saving does not run a model or verify account access."}</div><div class="footer"><button data-action="cancel-add">Cancel</button><button class="primary" data-action="connect-provider" ${this.busy || !method || !setupInteractions.has(method.interaction) ? "disabled" : ""}>${this.busy ? "Saving…" : signInInteractions.has(method?.interaction ?? "") ? "Start sign-in" : "Save connection"}</button></div>`;
     }
     private runtime(provider?: ProviderInfo) {
       if (this.adding && this.state?.management?.providerDefinitions)
@@ -1520,7 +1594,7 @@ export function registerProviderPanel(
           true,
         );
       }
-      return `${this.adding ? `<label for="provider-kind" class="small muted">Provider type</label><select id="provider-kind" data-field="kind">${this.state?.management?.supportedKinds.map((k) => `<option value="${escape(k)}" ${p.kind === k ? "selected" : ""}>${escape(labels[k] ?? k)}</option>`).join("")}</select>` : ""}<div class="group">${fields}</div>${native(p.kind) ? '<p class="hint">Native sign-in and installation happen through the provider’s official runtime on the host.</p>' : ""}<div class="footer save-row"><button class="primary" data-action="save" ${this.busy || readonly ? "disabled" : ""}>${this.busy ? "Saving…" : "Save settings"}</button></div>`;
+      return `${readonly ? "" : this.runtimeCard(p.kind)}${this.adding ? `<label for="provider-kind" class="small muted">Provider type</label><select id="provider-kind" data-field="kind">${this.state?.management?.supportedKinds.map((k) => `<option value="${escape(k)}" ${p.kind === k ? "selected" : ""}>${escape(labels[k] ?? k)}</option>`).join("")}</select>` : ""}<div class="group">${fields}</div>${native(p.kind) ? '<p class="hint">Native sign-in and installation happen through the provider’s official runtime on the host.</p>' : ""}<div class="footer save-row"><button class="primary" data-action="save" ${this.busy || readonly ? "disabled" : ""}>${this.busy ? "Saving…" : "Save settings"}</button></div>`;
     }
     private modelList(provider?: ProviderInfo) {
       const models = this.models(provider),
@@ -1609,7 +1683,7 @@ export function registerProviderPanel(
           .join(
             "",
           )}${state.management ? '<button class="new-provider" data-action="add">＋ Add provider</button>' : ""}</aside><main class="detail"><div class="detail-head"><div><h3>${this.adding ? "Add a provider" : escape(selected?.name ?? (state.management ? "No providers configured" : "No providers granted"))}</h3><div class="hint">${this.adding ? "Configure an account on the connected host." : escape(this.draft?.accountId ?? selected?.id ?? (state.management ? "Configure an account on the connected host." : "Ask the host operator for a provider grant."))}</div></div>${!this.adding && selected?.health ? `<span class="pill">${escape(selected.health.status)}</span>` : ""}</div>${!this.adding && selected?.health ? `<p class="hint">${escape(selected.health.message)} · Checked ${escape(new Date(selected.health.checkedAt).toLocaleTimeString())}</p>` : ""}${!this.adding && selected ? this.connectionDetails(selected) : ""}${!this.adding && selected ? `<div class="tabs" role="tablist" aria-label="Provider settings"><button role="tab" id="tab-runtime" aria-controls="tab-content" tabindex="${this.tab === "runtime" ? 0 : -1}" aria-selected="${this.tab === "runtime"}" data-action="tab" data-tab="runtime">Settings</button><button role="tab" id="tab-models" aria-controls="tab-content" tabindex="${this.tab === "models" ? 0 : -1}" aria-selected="${this.tab === "models"}" data-action="tab" data-tab="models">Models <span class="small">${this.models(selected).length}</span></button></div>` : ""}${!this.adding && selected ? `<div id="tab-content" role="tabpanel" aria-labelledby="tab-${this.tab}">` : ""}${this.tab === "models" && !this.adding && selected ? this.modelList(selected) : this.appearance(selected) + this.runtime(selected)}${!this.adding && selected ? "</div>" : ""}${this.message ? `<p class="small success" role="status">${escape(this.message)}</p>` : ""}${this.removalSection()}${this.connectionSection()}</main></div>`;
-      this.root.innerHTML = `<section class="shell" aria-label="AgenticDriver provider management">${header}${this.failure ? `<div class="notice error" role="alert">${escape(this.failure)}</div>` : ""}${connected ? this.setupCards() : ""}${connected && !(this.adding && this.draft?.kind === "codex") ? this.runtimeCard() : ""}${content}</section>`;
+      this.root.innerHTML = `<section class="shell" aria-label="AgenticDriver provider management">${header}${this.failure ? `<div class="notice error" role="alert">${escape(this.failure)}</div>` : ""}${connected ? this.setupCards() : ""}${content}</section>`;
       if (focusField === "query" || focusField === "provider-query") {
         const input = this.root.querySelector<HTMLInputElement>(
           `[data-field="${focusField}"]`,

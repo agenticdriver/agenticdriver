@@ -12,8 +12,9 @@ import {
 import type { ProviderInfo } from "./types.js";
 import type { ProviderPresentation } from "./catalog.js";
 import {
+  ProviderRuntimeKindSchema,
   ProviderRuntimeRequestSchema,
-  type ProviderRuntimeSnapshot,
+  type ProviderRuntimeInfo,
 } from "./runtime-types.js";
 export interface PanelConnection {
   id: string;
@@ -26,7 +27,8 @@ export interface ProviderPanelState {
   providers: ProviderInfo[];
   management?: ManagementSnapshot;
   setup?: ProviderSetupSnapshot;
-  runtimes?: ProviderRuntimeSnapshot;
+  /** One entry per managed kind. */
+  runtimes?: ProviderRuntimeInfo[];
   presentations?: Record<string, ProviderPresentation>;
   canConnect: boolean;
   canDisconnect: boolean;
@@ -114,10 +116,13 @@ export function providerPanel(options: ProviderPanelOptions) {
         : {}),
       ...(management && protocol.features.includes("provider-runtimes")
         ? {
-            runtimes: await client.providerRuntime({
-              action: "status",
-              kind: "codex",
-            }),
+            runtimes: (
+              await Promise.all(
+                ProviderRuntimeKindSchema.options.map((kind) =>
+                  client.providerRuntime({ action: "status", kind }),
+                ),
+              )
+            ).flatMap((snapshot) => snapshot.runtimes),
           }
         : {}),
       canInvite: Boolean(

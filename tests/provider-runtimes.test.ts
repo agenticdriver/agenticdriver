@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -12,83 +19,90 @@ import {
   ProviderRuntimeRequestSchema,
   ProviderRuntimeSnapshotSchema,
   matchesRuntimeResponse,
+  type ProviderRuntimeRequest,
 } from "../src/runtime-types.js";
 import { providerRuntimes } from "../src/provider-runtimes.js";
 
 test("runtime requests reject caller-selected downloads, paths and versions", () => {
-  for (const extra of [
-    { url: "https://example.com/archive" },
-    { binary: "/tmp/file" },
-    { version: "latest" },
-    { directory: "/tmp" },
-    { accountDirectory: "/tmp" },
-    { token: "secret" },
-  ]) {
-    assert.equal(
-      ProviderRuntimeRequestSchema.safeParse({
-        action: "install",
-        kind: "codex",
-        ...extra,
-      }).success,
-      false,
-    );
-  }
-  assert.equal(
-    ProviderRuntimeRequestSchema.safeParse({
-      action: "install",
-      kind: "claude-code",
-    }).success,
-    false,
-  );
-  assert.equal(
-    ProviderRuntimeRequestSchema.safeParse({ action: "cancel", kind: "codex" })
-      .success,
-    false,
-  );
+  const accepts = (value: unknown) =>
+    ProviderRuntimeRequestSchema.safeParse(value).success;
+  for (const action of ["status", "check", "install", "update", "rollback"])
+    for (const kind of ["codex", "claude-code", "antigravity"]) {
+      assert.ok(accepts({ action, kind }));
+      for (const extra of [
+        { url: "https://example.com/archive" },
+        { binary: "/tmp/file" },
+        { version: "latest" },
+        { directory: "/tmp" },
+        { accountDirectory: "/tmp" },
+        { token: "secret" },
+      ])
+        assert.equal(accepts({ action, kind, ...extra }), false);
+    }
+  assert.equal(accepts({ action: "install", kind: "gemini-cli" }), false);
+  assert.equal(accepts({ action: "configure", kind: "codex" }), false);
+  assert.equal(accepts({ action: "cancel", kind: "codex" }), false);
 });
 
-test("runtime response contracts reject premature paths, overflow and mismatched cancellation", () => {
-  const status = {
-    version: 1,
-    runtimes: [
-      {
-        kind: "codex",
-        version: "0.157.0",
-        platform: "linux-x64",
-        phase: "missing",
-        archiveSha256: "a".repeat(64),
-        downloadBytes: 0,
-        totalBytes: 100,
-        canCancel: false,
-      },
-    ],
+test("runtime response contracts reject impossible progress and mismatched requests", () => {
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const attempt = {
+    id,
+    phase: "downloading",
+    version: "0.179.0",
+    downloadBytes: 10,
+    totalBytes: 100,
+    canCancel: true,
+    updatedAt: "2026-12-22T00:00:00.000Z",
   };
-  const parsed = ProviderRuntimeSnapshotSchema.parse(status);
-  assert.ok(
-    matchesRuntimeResponse(parsed, { action: "status", kind: "codex" }),
-  );
-  for (const change of [
-    { binary: "/tmp/premature" },
-    { downloadBytes: 101 },
-    { canCancel: true },
-    { phase: "installed" },
-    { phase: "downloading" },
-  ]) {
-    const changed = ProviderRuntimeSnapshotSchema.parse({
-      ...status,
-      runtimes: [{ ...status.runtimes[0], ...change }],
-    });
-    assert.equal(
-      matchesRuntimeResponse(changed, { action: "status", kind: "codex" }),
-      false,
+  const matches = (
+    change: object = {},
+    request: ProviderRuntimeRequest = { action: "status", kind: "codex" },
+  ) =>
+    matchesRuntimeResponse(
+      {
+        version: 2,
+        runtimes: [
+          {
+            kind: "codex",
+            platform: "linux-x64",
+            automaticUpdates: true,
+            attempt,
+            ...change,
+          },
+        ],
+      },
+      request,
     );
-  }
+  assert.ok(matches());
+  assert.ok(matches({}, { action: "cancel", kind: "codex", id }));
+  for (const change of [
+    { kind: "claude-code" },
+    { active: { version: "0.179.0" } },
+    { active: { version: "latest", binary: "/x" } },
+    { previous: "" },
+    { attempt: { ...attempt, downloadBytes: 101 } },
+    { attempt: { ...attempt, totalBytes: undefined } },
+    { attempt: { ...attempt, phase: "installed" } },
+    { attempt: { ...attempt, phase: "failed", canCancel: false } },
+  ])
+    assert.equal(matches(change), false, JSON.stringify(change));
   assert.equal(
-    matchesRuntimeResponse(parsed, {
-      action: "cancel",
-      kind: "codex",
-      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-    }),
+    matches(
+      {},
+      { action: "configure", kind: "codex", automaticUpdates: false },
+    ),
+    false,
+  );
+  assert.equal(
+    matches(
+      {},
+      {
+        action: "cancel",
+        kind: "codex",
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      },
+    ),
     false,
   );
 });
@@ -150,8 +164,9 @@ test(
         action: "status",
         kind: "codex",
       });
-      assert.equal(result.runtimes[0]!.phase, "missing");
-      assert.equal(result.runtimes[0]!.binary, undefined);
+      assert.equal(result.runtimes[0]!.active, undefined);
+      assert.equal(result.runtimes[0]!.attempt, undefined);
+      assert.equal(result.runtimes[0]!.automaticUpdates, true);
       assert.deepEqual(await readdir(join(directory, "provider-runtimes")), []);
       assert.deepEqual((await admin.management()).providers, []);
       await assert.rejects(
@@ -186,3 +201,33 @@ test(
     }
   },
 );
+
+test("TypeScript client conformance: runtime requests and snapshots", async () => {
+  const fixture = JSON.parse(
+    await readFile(
+      new URL("../protocol/fixtures/provider-runtimes.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const accepts = (value: unknown) =>
+    ProviderRuntimeRequestSchema.safeParse(value).success;
+  for (const value of fixture.validRequests)
+    assert.ok(accepts(value), JSON.stringify(value));
+  for (const value of fixture.invalidRequests)
+    assert.equal(accepts(value), false, JSON.stringify(value));
+  const status = { action: "status", kind: "codex" } as const;
+  const one = (runtime: unknown) => ({ version: 2, runtimes: [runtime] });
+  const { snapshot } = fixture;
+  assert.deepEqual(ProviderRuntimeSnapshotSchema.parse(snapshot), snapshot);
+  for (const value of [snapshot, ...fixture.validRuntimes.map(one)])
+    assert.ok(matchesRuntimeResponse(value, status), JSON.stringify(value));
+  for (const value of [
+    { ...snapshot, version: 1 },
+    ...fixture.invalidRuntimes.map(one),
+  ])
+    assert.equal(
+      matchesRuntimeResponse(value, status),
+      false,
+      JSON.stringify(value),
+    );
+});

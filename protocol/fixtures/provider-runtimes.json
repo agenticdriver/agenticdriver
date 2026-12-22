@@ -1,0 +1,553 @@
+{
+  "validRequests": [
+    {
+      "action": "status",
+      "kind": "codex"
+    },
+    {
+      "action": "check",
+      "kind": "codex"
+    },
+    {
+      "action": "install",
+      "kind": "codex"
+    },
+    {
+      "action": "update",
+      "kind": "codex"
+    },
+    {
+      "action": "rollback",
+      "kind": "codex"
+    },
+    {
+      "action": "configure",
+      "kind": "claude-code",
+      "automaticUpdates": false
+    },
+    {
+      "action": "cancel",
+      "kind": "antigravity",
+      "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b"
+    }
+  ],
+  "invalidRequests": [
+    {
+      "action": "status",
+      "kind": "gemini"
+    },
+    {
+      "action": "upgrade",
+      "kind": "codex"
+    },
+    {
+      "action": "configure",
+      "kind": "codex"
+    },
+    {
+      "action": "cancel",
+      "kind": "codex"
+    },
+    {
+      "action": "cancel",
+      "kind": "codex",
+      "id": "not-an-attempt"
+    },
+    {
+      "action": "install",
+      "kind": "codex",
+      "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b"
+    }
+  ],
+  "snapshot": {
+    "version": 2,
+    "runtimes": [
+      {
+        "kind": "codex",
+        "platform": "linux-x64",
+        "active": {
+          "version": "0.157.0",
+          "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+        },
+        "previous": "0.156.1",
+        "latest": {
+          "version": "0.179.0",
+          "since": "2026-12-21T09:00:00.000Z"
+        },
+        "checkedAt": "2026-12-22T09:00:00.000Z",
+        "automaticUpdates": true,
+        "attempt": {
+          "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+          "phase": "failed",
+          "version": "0.179.0",
+          "downloadBytes": 197932681,
+          "totalBytes": 197932681,
+          "canCancel": false,
+          "updatedAt": "2026-12-22T09:30:00.000Z",
+          "error": {
+            "code": "CLI_CONTROL_FAILED",
+            "message": "Codex 0.179.0 failed a restricted control."
+          }
+        }
+      }
+    ]
+  },
+  "validRuntimes": [
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "automaticUpdates": false
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "downloading",
+        "version": "0.179.0",
+        "downloadBytes": 1024,
+        "totalBytes": 197932681,
+        "canCancel": true,
+        "updatedAt": "2026-12-22T09:30:00.000Z"
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "downloading",
+        "version": "0.179.0",
+        "downloadBytes": 0,
+        "canCancel": true,
+        "updatedAt": "2026-12-22T09:30:00.000Z"
+      }
+    }
+  ],
+  "invalidRuntimes": [
+    {
+      "kind": "claude-code",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "darwin-arm64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "latest",
+        "binary": "/x"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": ""
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "yesterday"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "yesterday",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z"
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "installed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "paused",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": false,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "failed",
+        "version": "0.179.0",
+        "downloadBytes": 197932681,
+        "totalBytes": 197932681,
+        "canCancel": true,
+        "updatedAt": "2026-12-22T09:30:00.000Z",
+        "error": {
+          "code": "CLI_CONTROL_FAILED",
+          "message": "Codex 0.179.0 failed a restricted control."
+        }
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "downloading",
+        "version": "0.179.0",
+        "downloadBytes": 5,
+        "totalBytes": 4,
+        "canCancel": true,
+        "updatedAt": "2026-12-22T09:30:00.000Z"
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+        "phase": "downloading",
+        "version": "0.179.0",
+        "downloadBytes": 5,
+        "canCancel": true,
+        "updatedAt": "2026-12-22T09:30:00.000Z"
+      }
+    },
+    {
+      "kind": "codex",
+      "platform": "linux-x64",
+      "active": {
+        "version": "0.157.0",
+        "binary": "/srv/agenticdriver/provider-runtimes/codex/0.157.0/bin/codex"
+      },
+      "previous": "0.156.1",
+      "latest": {
+        "version": "0.179.0",
+        "since": "2026-12-21T09:00:00.000Z"
+      },
+      "checkedAt": "2026-12-22T09:00:00.000Z",
+      "automaticUpdates": true,
+      "attempt": {
+        "id": "attempt-1",
+        "phase": "downloading",
+        "version": "0.179.0",
+        "downloadBytes": 1024,
+        "totalBytes": 197932681,
+        "canCancel": true,
+        "updatedAt": "2026-12-22T09:30:00.000Z"
+      }
+    }
+  ]
+}

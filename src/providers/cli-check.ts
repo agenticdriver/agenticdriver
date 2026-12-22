@@ -36,6 +36,24 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+/** Versions refused before any check, or before a download. */
+export function refusedVersion(
+  rule: Pick<CliRule, "name" | "minimum" | "broken">,
+  version: string,
+): DriverError | undefined {
+  if (compareVersions(version, rule.minimum) < 0)
+    return new DriverError(
+      "CLI_UPGRADE_REQUIRED",
+      `${rule.name} ${version} is older than ${rule.minimum}, the first supported version. Update it, or use the managed copy.`,
+    );
+  if (rule.broken.includes(version))
+    return new DriverError(
+      "CLI_UPGRADE_REQUIRED",
+      `${rule.name} ${version} is known not to work. Use the managed copy.`,
+    );
+  return undefined;
+}
+
 /** Names the control that failed. The message is fixed text plus public tool names. */
 export const controlFailed = (rule: Pick<CliRule, "name">, control: string) =>
   new DriverError(
@@ -139,16 +157,8 @@ async function check(rule: CliRule, path: string): Promise<Checked> {
     }
     const version = rule.version.exec(output.trim())?.[1];
     if (!version) throw controlFailed(rule, "its version could not be read");
-    if (compareVersions(version, rule.minimum) < 0)
-      throw new DriverError(
-        "CLI_UPGRADE_REQUIRED",
-        `${rule.name} ${version} is older than ${rule.minimum}, the first supported version. Update it, or use the managed copy.`,
-      );
-    if (rule.broken.includes(version))
-      throw new DriverError(
-        "CLI_UPGRADE_REQUIRED",
-        `${rule.name} ${version} is known not to work. Use the managed copy.`,
-      );
+    const refused = refusedVersion(rule, version);
+    if (refused) throw refused;
     await rule.prove({ binary: path, version, directory, env, signal });
     return { path, version };
   } finally {

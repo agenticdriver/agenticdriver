@@ -1,7 +1,7 @@
 import { hostConnections } from "./connections.js";
 import { providerDefinitions } from "./provider-definitions.js";
 import { providerSetup } from "./provider-setup.js";
-import { providerRuntimes } from "./provider-runtimes.js";
+import { providerRuntimes, type ManagedRuntimes } from "./provider-runtimes.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -45,7 +45,20 @@ export async function managedHost(
   let config = await readHostConfig(path);
   const managedRuntime = process.platform === "linux" && process.arch === "x64";
   const ownedSignIn = managedRuntime && Boolean(config.usage?.hostId);
-  const driver = configuredDriver(config, path, options);
+  let runtimes: ManagedRuntimes | undefined;
+  const driver = configuredDriver(config, path, {
+    ...options,
+    onRunFailed(provider, code) {
+      options.onRunFailed?.(provider, code);
+      // The CLI is too old, or its protocol does not match. Limits, sign-in and network
+      // failures have their own codes and never reach the updater.
+      if (!["CLI_UPGRADE_REQUIRED", "INVALID_CLI_OUTPUT"].includes(code))
+        return;
+      const selected = config.providers.find((p) => p.id === provider);
+      if (selected && "binary" in selected && selected.binary)
+        void runtimes?.repair(selected.binary);
+    },
+  });
   let queue: Promise<unknown> = Promise.resolve();
   const snapshot = (): ManagementSnapshot => ({
     version: 1,
@@ -213,13 +226,16 @@ export async function managedHost(
         },
       })
     : undefined;
+  if (managedRuntime)
+    runtimes = await providerRuntimes({
+      directory,
+      busy: () => driver.activeRuns > 0,
+    });
   const management: ManagedProviderManagement = {
     snapshot,
     configure,
     ...(setup ? { setup } : {}),
-    ...(managedRuntime
-      ? { runtimes: await providerRuntimes({ directory }) }
-      : {}),
+    ...(runtimes ? { runtimes } : {}),
   };
   return {
     driver,

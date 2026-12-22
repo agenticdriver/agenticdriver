@@ -376,6 +376,7 @@ export type ConfiguredDriverOptions = {
   approve?: DriverOptions["approve"];
   onApprovalAudit?: NonNullable<DriverOptions["approvals"]>["onAudit"];
   onTelemetryError?: DriverOptions["onTelemetryError"];
+  onRunFailed?: DriverOptions["onRunFailed"];
   resourceAdmission?: DriverOptions["resourceAdmission"];
   context?: DriverOptions["context"];
   retrieval?: DriverOptions["retrieval"];
@@ -558,6 +559,7 @@ export function configuredDriver(
               );
           }
         : undefined,
+    onRunFailed: options.onRunFailed,
     onTelemetryError:
       options.onTelemetryError ??
       (() => {

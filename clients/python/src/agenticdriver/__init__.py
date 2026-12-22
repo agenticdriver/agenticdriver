@@ -200,5 +200,5 @@ __all__ += ["ProviderPanel", "AsyncProviderPanel", "provider_panel_html", "provi
 
 __all__ += ["ProviderSetupConfig", "ProviderSetupStart", "ProviderSetupList", "ProviderSetupOperation", "ProviderSetupSubmit", "ProviderSetupRequest", "ProviderSetupSnapshot", "ProviderSetupAttempt", "ProviderSetupAccount", "ProviderSetupInteraction", "ProviderSetupDeviceCode", "ProviderSetupBrowserCode", "ProviderSetupError"]
 
-from .runtimes import ProviderRuntimeRequest, ProviderRuntimeOperation, ProviderRuntimeCancel, ProviderRuntimeInfo, ProviderRuntimeError, ProviderRuntimeSnapshot
-__all__ += ["ProviderRuntimeRequest", "ProviderRuntimeOperation", "ProviderRuntimeCancel", "ProviderRuntimeInfo", "ProviderRuntimeError", "ProviderRuntimeSnapshot"]
+from .runtimes import ProviderRuntimeRequest, ProviderRuntimeOperation, ProviderRuntimeConfigure, ProviderRuntimeCancel, ProviderRuntimeKind, ProviderRuntimeInfo, ProviderRuntimeActive, ProviderRuntimeLatest, ProviderRuntimeAttempt, ProviderRuntimeError, ProviderRuntimeSnapshot
+__all__ += ["ProviderRuntimeRequest", "ProviderRuntimeOperation", "ProviderRuntimeConfigure", "ProviderRuntimeCancel", "ProviderRuntimeKind", "ProviderRuntimeInfo", "ProviderRuntimeActive", "ProviderRuntimeLatest", "ProviderRuntimeAttempt", "ProviderRuntimeError", "ProviderRuntimeSnapshot"]
