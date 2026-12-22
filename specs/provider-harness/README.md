@@ -391,6 +391,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 13 Several accounts per provider, one-click switching — [slice](slices/13-accounts-and-switching.md) (limit details, suggestions, panel switch and Antigravity profile check landed; real switch passed on one shared account: [findings](../../docs/validation/provider-harness-13-2026-12-22.md); **two real accounts and one sign-out pending a person**)
 - [x] 14 Sandboxed mode (replaces workspace mode) — [slice](slices/14-sandboxed-mode.md) (Codex only; sandbox, proxy, returned files, protocol and clients landed; real check passed: [findings](../../docs/validation/provider-harness-14-2026-12-22.md); token refresh through the proxy not seen)
 - [x] 15 On-device mode — [slice](slices/15-device-mode.md) (Codex only; config, grant, relay, protocol, clients and panel label landed; real check passed: [findings](../../docs/validation/provider-harness-15-2026-12-22.md); running without asking not exercised for real)
+- [ ] 16 Setup profiles: shared skills and rules — [slice](slices/16-setup-profiles.md)
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
 
 ## Slice graph
@@ -411,6 +412,7 @@ Slice                                   Needs
 13 Accounts and switching               12 (05, 08 for their sign-ins)
 14 Sandboxed mode                       03, 12
 15 On-device mode                       14
+16 Setup profiles                       07, 14
 11 Installed acceptance                 everything shipped
 ```
 
