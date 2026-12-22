@@ -239,8 +239,8 @@ Findings are in `docs/validation/provider-harness-04-2026-12-21.md`.
 - To finish it: see slice 06's pending API-key step (the probe was folded into
   06's owner and deleted).
 
-Pick up at **05** (Claude sign-in, on 04's contract) or **07** (Claude workspace,
-now that 03 and 06 have landed). **08** continues only with the user: the account
+Pick up at **12** (managed CLIs), then **05**, **13**, **14**, **15**; **07** and **09**
+now follow 14. **08** continues only with the user: the account
 model decision, then the fresh login and the real qualification (list above).
 Finish 04's pending fresh sign-in and 06's API-key run with the user when they are
 available.
@@ -270,6 +270,10 @@ Update this section before you end your pass: status, next pickup, and the check
 - [ ] 08 Generic ACP adapter and Antigravity cutover (deletes old Antigravity adapter) — [slice](slices/08-acp-adapter-antigravity-cutover.md) (**partial**: ACP client, registry, Antigravity policy and sign-in handlers built and seam-tested, not live; account-free `initialize` check: [findings](../../docs/validation/provider-harness-08-2026-12-21.md). Needs the user: account model, fresh-profile login, settings enforcement, real qualification, then the cutover.)
 - [ ] 09 ACP workspace mode — [slice](slices/09-acp-workspace.md)
 - [ ] 10 ACP registry entries: Grok Build, Copilot, OpenCode — [slice](slices/10-acp-registry-entries.md)
+- [ ] 12 Managed CLIs that stay up to date — [slice](slices/12-managed-runtimes-updates.md)
+- [ ] 13 Several accounts per provider, one-click switching — [slice](slices/13-accounts-and-switching.md)
+- [ ] 14 Sandboxed mode (replaces workspace mode) — [slice](slices/14-sandboxed-mode.md)
+- [ ] 15 On-device mode — [slice](slices/15-device-mode.md)
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
 
 ## Slice graph
@@ -282,10 +286,14 @@ Slice                                   Needs
 04 Setup method contract                –
 05 Claude sign-in                       04
 06 Claude Agent SDK cutover             01, 05
-07 Claude workspace                     03, 06
+07 Claude sandboxed                     06, 14
 08 ACP adapter + Antigravity cutover    02, 04
-09 ACP workspace                        03, 08
+09 ACP sandboxed                        08, 14
 10 Registry entries (optional tail)     08 (09 for workspace)
+12 Managed CLIs, updates                03, 06
+13 Accounts and switching               12 (05, 08 for their sign-ins)
+14 Sandboxed mode                       03, 12
+15 On-device mode                       14
 11 Installed acceptance                 everything shipped
 ```
 
@@ -308,6 +316,9 @@ the blocker; never weaken a control to get through.
 | One generic ACP adapter; Antigravity moves onto it; then Grok Build, Copilot, OpenCode | User |
 | Keep the Gemini CLI adapter | User |
 | No backward compatibility, no migrations; saved connections are re-created through the new sign-in | User |
+| Three run modes: restricted (default), sandboxed, on-device | User, 2026-12-22 (replaces "opt-in workspace mode") |
+| Private managed CLI copies kept up to date, updated when broken, with a manual update button | User, 2026-12-22 |
+| Several accounts per provider; at a limit, show the others and offer a one-click switch, never automatic | User, 2026-12-22 |
 
 Rationale, rejected alternatives and the T3 Code research are in [choices.md](choices.md).
 
@@ -400,9 +411,5 @@ These came from the drafts, not from the user:
    dependency pinned to exactly 0.3.282. See [choices.md](choices.md).
 4. Answered 2026-12-21: leave the `sdk-roadmap` remote-access cleanup uncommitted and
    out of this plan. Main superseded it with optional Better Auth/AuthYard (#67).
-5. Codex command escalations in workspace mode (found reviewing 03). The SDK can
-   check an escalation's working directory and requested paths, but not what its shell
-   text does, and an approved escalation runs outside Codex's sandbox. Keep relaying
-   them to the app (documented in `docs/native-tools.md`), or decline every command
-   escalation without relaying so a workspace run never leaves the sandbox? Slices 07
-   and 09 inherit the answer. The approve path has no real-run evidence yet.
+5. Answered by slice 14: an outer sandbox confines approved commands, so they keep being
+   relayed to the app.

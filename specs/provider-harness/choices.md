@@ -322,3 +322,20 @@ Choose one:
 
 Recommended order: test option 2 first. If it holds without undocumented variables, take
 it. Otherwise choose between 1 and 3.
+
+## 2026-12-22: updates, accounts and modes
+
+- **Checks instead of exact pins.** Pins kept restricted mode honest but broke within
+  weeks. A version is now accepted because it passes the checks, not because it is listed.
+- **Automatic updates on by default**, unlike T3 Code, at the user's request. The one-day
+  wait and rollback limit the damage of a bad release.
+- **Switching.** T3 Code has no automatic multi-account switcher "to avoid risking
+  provider TOS bans". OpenAI's terms forbid circumventing rate limits; Antigravity's
+  forbid using its tokens outside its runtime and pooling across users; Anthropic forbids
+  intermediating Claude.ai credentials. No vendor text found forbids holding several
+  accounts. A person choosing another of their own accounts is a smaller, unsettled risk,
+  not a guarantee.
+- **Outer sandbox.** Strands Box does not support ChatGPT sign-in. `sandbox-runtime`
+  weakens its write rules when nested namespaces are allowed, which Codex needs. Plain
+  bubblewrap already ships for Antigravity, and Codex 0.157.0's sandbox was shown to
+  nest inside it (tested with `codex sandbox`, not `app-server`).
