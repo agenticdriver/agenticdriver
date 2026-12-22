@@ -7,12 +7,13 @@ and [why](../../specs/provider-harness/choices.md) are elsewhere; this note is e
 ## What ran on Prometheus
 
 - **Host:** Prometheus (Fedora Linux x64, Node `24.16.0`), through the trusted `prometheus`
-  SSH destination. Private directory `~/.local/share/agenticdriver/provider-harness-15`.
+  SSH destination. Private directory `~/.local/share/agenticdriver/provider-harness-15`,
+  deleted afterwards.
 - **SDK:** this branch before the slice was committed, packed with `npm pack` (SHA-256
   `00a8afbc1eafc23cfb89521aa4f94b3dd615f8c27f9c3a7b7feb4586b41c2ba4`). After that, only the
   panel's section, documents and tests changed.
 - **Test host:** transient user unit `agenticdriver-provider-harness-15` on
-  `127.0.0.1:17485`. The Looper pilot stayed active.
+  `127.0.0.1:17485`. Stopped afterwards; the Looper pilot stayed active.
 - **Connection:** the existing sign-in in `~/.codex` (`plus`), `gpt-6-luna`, medium
   reasoning, one attempt per run. Two Codex programs: the machine's own 0.179.0, unchanged,
   and 0.157.0 from npm in the private directory.
