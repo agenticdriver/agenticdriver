@@ -7,12 +7,13 @@ import {
   realpath,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as zlib from "node:zlib";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
 import { contains } from "../sandbox.js";
+import { COMMANDS_PATH, STAND_INS } from "../sandboxed-commands.js";
 import { SDK_VERSION } from "../sdk-version.js";
 import { controlFailed, type CliRule } from "./cli-check.js";
 import { runProcess } from "./cli-process.js";
@@ -95,7 +96,7 @@ export const sandboxedControls = (accountProfile: string) => [
   ...shared,
   "features.unified_exec_tty=false",
   `default_permissions=${JSON.stringify(PERMISSIONS)}`,
-  `permissions.${PERMISSIONS}={filesystem={":root"="read",":workspace_roots"="write",":slash_tmp"="write",${JSON.stringify(accountProfile)}="deny"},network={enabled=false}}`,
+  `permissions.${PERMISSIONS}={filesystem={":root"="read",":workspace_roots"="write",":slash_tmp"="write","${COMMANDS_PATH}"="write",${JSON.stringify(accountProfile)}="deny"},network={enabled=false}}`,
   'approval_policy="on-request"',
   'approvals_reviewer="user"',
   "features.request_permissions_tool=false",
@@ -180,6 +181,10 @@ export const sandboxedProfileActive = (thread: unknown) =>
 export async function codexProgram(path: string): Promise<{
   executable: string;
   programs: { source: string; target: string }[];
+  /** Shells in Codex's package, which must not be a way around the stand-in. */
+  shells?: string[];
+  /** Codex tells its models to use this for commands. */
+  tools?: { source: string; name: string }[];
 }> {
   const target = "/opt/agenticdriver/codex";
   const executable = `${target}/bin/codex`;
@@ -195,7 +200,22 @@ export async function codexProgram(path: string): Promise<{
     try {
       await access(join(source, "codex-package.json"));
       await access(join(source, "bin/codex"));
-      return { executable, programs: [{ source, target }] };
+      // Anywhere in the package: Codex versions keep them in different places.
+      const found = (
+        await readdir(source, { recursive: true, withFileTypes: true })
+      )
+        .filter(
+          (entry) => !entry.isDirectory() && STAND_INS.includes(entry.name),
+        )
+        .map((entry) => join(entry.parentPath, entry.name));
+      return {
+        executable,
+        programs: [{ source, target }],
+        shells: found.map((path) => join(target, relative(source, path))),
+        tools: found
+          .filter((path) => basename(path) === "rg")
+          .map((path) => ({ source: path, name: "rg" })),
+      };
     } catch {
       /* Not this layout. */
     }

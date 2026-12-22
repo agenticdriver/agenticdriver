@@ -413,6 +413,7 @@ test("the skills are readable, runnable and read-only inside the sandbox", async
     programs: [],
     env: {},
     hosts: [],
+    signIn: { file: "none", hosts: [] },
   });
   try {
     const output = await runProcess(

@@ -23,10 +23,16 @@ neither vendor's own skill loader is used. `src/setup-profile.ts` is the one own
 for another agent (09) should do the same and keep the account's own skills out. Evidence:
 `docs/validation/provider-harness-16-2026-12-22.md`.
 
-**07:** Claude runs in slice 14's sandbox with only its own hosts, and Claude Code's own
-command sandbox hides the account profile and the network from its commands. **That inner
-sandbox is what protects the sign-in**: without it an approved command read the profile. A
-host needs `socat`. Evidence: `docs/validation/provider-harness-07-2026-12-22.md`.
+**17:** agent and commands now run in two separate sandboxes, the same for every agent, and
+the sign-in file is covered while the agent works. This replaces what 07 and 14 say about the
+agent's own sandbox protecting the sign-in. `src/sandboxed-commands.ts` and `native/stand-in`
+run the commands; `src/login-lock.ts` owns the cover.
+- **For 09:** give `openSandbox` the sign-in file, its renewal hosts and any shell the vendor
+  ships (`shells`). Call `signIn.lock()` once the agent has started and before it gets a
+  prompt. Find out what it does when its access runs out while the file is covered.
+- Evidence: `docs/validation/provider-harness-17-2026-12-22.md`.
+
+**07:** Claude runs in slice 14's sandbox with only its own hosts. Evidence: `docs/validation/provider-harness-07-2026-12-22.md`.
 
 **15:** `mode: "device"` runs Codex with full access to the computer, off unless the host
 config enables it and grants it to one static token. Everything asks except simple reading
@@ -43,12 +49,11 @@ could reach nothing outside. Evidence and what is not proven:
   that cannot build it, `changedFiles` collects what to return. `src/workspace.ts` still
   owns which folder a caller may name.
 - **For 09:** advertise `capabilities.sandboxed`, launch through `openSandbox` when
-  `request.sandbox` is set, and supply the vendor's own host list (probe it first). Codex
-  and Claude Code deny their commands the profile and the network themselves, even when
-  approved. Another agent may not: test it with a real command before shipping.
-- **Pending:** a token refresh through the proxy has not been seen for either vendor,
-  API-key profiles are not offered, and CI installs neither bubblewrap nor socat, so sandbox
-  tests skip there.
+  `request.sandbox` is set, and supply the vendor's own host list (probe it first). Test it
+  with a real command before shipping.
+- **Pending:** a token refresh through the proxy has been seen for Claude (17), not for Codex.
+  API-key profiles are not offered, and CI does not install bubblewrap, so sandbox tests skip
+  there.
 
 **05 and 13:** the panel signs in to Claude by relaying the unmodified `claude auth login`,
 and a provider can have several accounts. At a limit, the error names the caller's other
@@ -389,7 +394,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 04 Setup method contract and app identification — [slice](slices/04-setup-method-contract.md) (contract, clients and panel landed; existing-sign-in run passed: [findings](../../docs/validation/provider-harness-04-2026-12-21.md); fresh device sign-in and external-logout check pending a person)
 - [x] 05 Claude sign-in — [slice](slices/05-claude-sign-in.md) (sign-in handler, protocol, clients and panel landed; observed up to the code prompt: [findings](../../docs/validation/provider-harness-05-2026-12-22.md); **real sign-in and refused code pending a person**)
 - [x] 06 Claude Agent SDK cutover (deletes `claude -p`) — [slice](slices/06-claude-agent-sdk-cutover.md) (Agent SDK owner landed, `claude -p` deleted; subscription check passed: [findings](../../docs/validation/provider-harness-06-2026-12-21.md); API-key billing pending; Claude sign-in is slice 05; desktop peer fixed)
-- [x] 07 Claude sandboxed mode — [slice](slices/07-claude-workspace.md) (adapter, permission relay and version check landed; real check passed: [findings](../../docs/validation/provider-harness-07-2026-12-22.md); token refresh through the proxy not seen; hosts need socat)
+- [x] 07 Claude sandboxed mode — [slice](slices/07-claude-workspace.md) (adapter, permission relay and version check landed; real check passed: [findings](../../docs/validation/provider-harness-07-2026-12-22.md); its command sandbox was replaced by 17)
 - [ ] 08 Generic ACP adapter and Antigravity cutover (deletes old Antigravity adapter) — [slice](slices/08-acp-adapter-antigravity-cutover.md) (**partial**: ACP client, registry, Antigravity policy and sign-in handlers built and seam-tested, not live; account-free `initialize` check: [findings](../../docs/validation/provider-harness-08-2026-12-21.md). Needs the user: fresh-profile login, settings enforcement, real qualification, then the cutover.)
 - [ ] 09 ACP sandboxed mode — [slice](slices/09-acp-workspace.md)
 - [ ] 10 ACP registry entries: Grok Build, Copilot, OpenCode — [slice](slices/10-acp-registry-entries.md)
@@ -398,6 +403,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 14 Sandboxed mode (replaces workspace mode) — [slice](slices/14-sandboxed-mode.md) (Codex only; sandbox, proxy, returned files, protocol and clients landed; real check passed: [findings](../../docs/validation/provider-harness-14-2026-12-22.md); token refresh through the proxy not seen)
 - [x] 15 On-device mode — [slice](slices/15-device-mode.md) (Codex only; config, grant, relay, protocol, clients and panel label landed; real check passed: [findings](../../docs/validation/provider-harness-15-2026-12-22.md); running without asking not exercised for real)
 - [x] 16 Setup profiles: shared skills and rules — [slice](slices/16-setup-profiles.md) (hashstack's format 1, both vendors, protocol, clients and panel landed; Codex no longer sees the account's own skills; real check passed, and a logo skill gave no reliable gain: [findings](../../docs/validation/provider-harness-16-2026-12-22.md); two different accounts not exercised)
+- [x] 17 One sandbox for every agent — [slice](slices/17-one-sandbox.md) (commands in a second sandbox, sign-in covered while the agent works; real checks passed on the oldest and newest supported versions: [findings](../../docs/validation/provider-harness-17-2026-12-22.md); Codex renewing its sign-in not exercised)
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
 
 ## Slice graph

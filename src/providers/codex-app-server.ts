@@ -62,7 +62,8 @@ const counts = z.object({
 });
 
 /** All a ChatGPT sign-in needs: model requests, and Codex refreshing its own token. */
-const codexHosts = ["chatgpt.com", "auth.openai.com"];
+const signInHost = "auth.openai.com";
+const codexHosts = ["chatgpt.com", signInHost];
 
 /** Read native catalog metadata in a separate process; never start a thread or turn. */
 async function inspectModels(
@@ -323,7 +324,14 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
           (message) => `${message.role}: ${message.content}`,
         ),
       ].join("\n\n");
-      const startTurn = () =>
+      const startTurn = () => {
+        // Codex has started and read its sign-in. Nothing it reads later may come from there.
+        if (!sandbox) return sendTurn();
+        void sandbox.signIn
+          .lock()
+          .then(sendTurn, (error: Error) => protocol.abort(error));
+      };
+      const sendTurn = () =>
         rpc(
           4,
           "turn/start",
@@ -359,11 +367,12 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
           sandbox = await openSandbox({
             root,
             profile: accountProfile,
-            programs: program.programs,
+            ...program,
             skills: request.sandbox?.skills,
             hidden: await personalRules(accountProfile),
             env,
             hosts: codexHosts,
+            signIn: { file: "auth.json", hosts: [signInHost] },
           });
           launch = {
             command: sandbox.command,

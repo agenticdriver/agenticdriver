@@ -594,3 +594,29 @@ Measured on 2026-12-22 on Prometheus with Claude Code 2.1.353 and 2.1.282
   must refuse to start.
 - **`canUseTool` is set only in sandboxed mode.** Slice 06's reason to avoid it holds for
   restricted mode, which still has no permission channel at all.
+
+## One sandbox for every agent (slice 17)
+
+Measured on 2026-12-22 on Prometheus
+([note](../../docs/validation/provider-harness-17-2026-12-22.md)). This replaces slice 07's
+use of Claude Code's own sandbox, its version check and `socat`.
+
+- **Commands leave the agent's sandbox.** Rejected: only tested versions of each vendor's
+  sandbox (work for every release, and nothing for an agent without one); our own command tool
+  (agents behave worse without their own, and each needs its own wiring); a wrapper set as the
+  agent's shell (when it was missing, Claude Code silently used the normal one).
+- **The sign-in is covered, not removed or replaced.** Rejected: a fake sign-in with a proxy
+  that puts in the real one, as Docker does, because the SDK would then handle subscription
+  tokens; and passing the login in and deleting it, because the renewed one would be lost.
+- **The cover shows a file time.** Claude Code reads its sign-in again when the time changes,
+  and then finds the cover. After it has renewed the sign-in itself it still expects the old
+  time; after another session has, the new one.
+- **Claude Code gets "Continue." after its access ran out.** It reports that it is not logged in
+  as soon as it finds the cover, before it contacts the sign-in service, so waiting for that
+  connection does not work.
+- **Codex is not continued.** It renews while it starts, and its access lasts for days. The
+  failure is safe; the path could not be exercised.
+- **A committed Go binary for the stand-in**, because it must start in an empty sandbox. CI
+  rebuilds it and compares.
+- **Shells in a vendor's package are covered wherever they are.** Codex 0.157.0 and 0.179.0
+  keep them in different places.

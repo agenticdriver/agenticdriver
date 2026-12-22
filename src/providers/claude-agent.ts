@@ -30,12 +30,7 @@ import {
 } from "./claude-api-environment.js";
 import { CLAUDE_NATIVE_TOOLS, claudePermission } from "./claude-approvals.js";
 import { claudeCliFailure, claudeLimitReset } from "./claude-cli-errors.js";
-import {
-  checkedCli,
-  controlFailed,
-  locate,
-  type CliRule,
-} from "./cli-check.js";
+import { checkedCli, controlFailed, type CliRule } from "./cli-check.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
 import { claudeAccount, cliVersion } from "./connection-metadata.js";
 import type { ApiProviderOptions } from "./http.js";
@@ -100,15 +95,14 @@ export type ClaudeCodeProviderOptions = Omit<
     | { apiKey: ApiProviderOptions["apiKey"]; accountDirectory?: never }
   );
 
-/**
- * All of the network a sandboxed run gets: model requests, and Claude Code refreshing its
- * own sign-in.
- */
-export const claudeHosts = ["api.anthropic.com", "platform.claude.com"];
-/** Where the sandbox shows Claude Code and the relay tool its own sandbox needs. */
-const PROGRAMS = "/opt/agenticdriver";
+/** Claude Code renews its own sign-in here. */
+const signInHost = "platform.claude.com";
+/** All of the network a sandboxed run gets: model requests and that. */
+export const claudeHosts = ["api.anthropic.com", signInHost];
+/** Where the sandbox shows Claude Code. */
+const PROGRAM = "/opt/agenticdriver/claude";
 
-/** One process in the SDK's sandbox, with Claude Code's own sandbox around its commands. */
+/** The SDK's sandbox around one Claude Code process. */
 async function claudeSandbox(input: {
   root: string;
   profile: string;
@@ -116,50 +110,26 @@ async function claudeSandbox(input: {
   executable: string;
   env: NodeJS.ProcessEnv;
 }): Promise<Sandbox> {
-  const socat = await locate("socat").catch(() => {
-    throw new DriverError(
-      "SANDBOX_UNAVAILABLE",
-      "Sandboxed Claude Code runs need socat. Install the socat package on the host.",
-    );
-  });
   const sandbox = await openSandbox({
     root: input.root,
     profile: input.profile,
     skills: input.skills,
-    programs: [
-      {
-        source: await realpath(input.executable),
-        target: `${PROGRAMS}/claude`,
-      },
-      {
-        source: await realpath(socat.path),
-        target: `${PROGRAMS}/bin/socat`,
-      },
-    ],
+    programs: [{ source: await realpath(input.executable), target: PROGRAM }],
     env: input.env,
     hosts: claudeHosts,
+    signIn: { file: ".credentials.json", hosts: [signInHost] },
   });
   return {
     ...sandbox,
     env: {
       ...sandbox.env,
       ...withoutUpdater,
-      PATH: `${PROGRAMS}/bin:${sandbox.env.PATH}`,
       CLAUDE_CONFIG_DIR: input.profile,
       // Nothing may change the folder while a file tool, inside Claude Code, checks a path.
       CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
     },
   };
 }
-/** Claude Code's own sandbox, off by default: no command without it, approved or not. */
-const commandSandbox = (profile: string) => ({
-  enabled: true,
-  failIfUnavailable: true,
-  allowUnsandboxedCommands: false,
-  autoAllowBashIfSandboxed: false,
-  network: { allowedDomains: [], strictAllowlist: true },
-  filesystem: { denyRead: [profile] },
-});
 
 /** The sole Claude owner: the Claude Agent SDK driving the configured, unmodified binary. */
 export function claudeCode(
@@ -346,7 +316,6 @@ export function claudeCode(
             fail: (error) => run?.stop(error),
           });
         if (root) {
-          await checkedCli(claudeSandboxRule, executable, context.signal);
           sandbox = await claudeSandbox({
             root,
             profile: accountProfile,
@@ -356,7 +325,7 @@ export function claudeCode(
           });
         }
         run = startSession(sdk, {
-          binary: sandbox ? `${PROGRAMS}/claude` : executable,
+          binary: sandbox ? PROGRAM : executable,
           env: sandbox?.env ?? runtimeEnv,
           cwd: root ?? cwd,
           apiMode,
@@ -364,11 +333,11 @@ export function claudeCode(
           bridge,
           native: sandbox && {
             launch: sandbox,
-            sandbox: commandSandbox(accountProfile),
             readable: request.sandbox?.skills ? [SKILLS_PATH] : [],
             async canUseTool(tool, input, { toolUseID }) {
               const refuse = { behavior: "deny", message: "Declined." };
               try {
+                await sandbox!.signIn.lock();
                 if (!CLAUDE_NATIVE_TOOLS.includes(tool)) policyViolation();
                 const call = await claudePermission(
                   tool,
@@ -398,6 +367,7 @@ export function claudeCode(
         context.signal.addEventListener("abort", cancel, { once: true });
         if (context.signal.aborted) cancel();
         const stream = createClaudeStream(context, bridge, Boolean(root));
+        let renewing = false;
         try {
           await provenInventory(
             session.query,
@@ -405,6 +375,8 @@ export function claudeCode(
             context.signal,
             Boolean(root),
           );
+          // It has started and read its sign-in. Nothing it reads later may come from there.
+          await sandbox?.signIn.lock();
           session.release(
             toolsEnabled
               ? claudeToolHistory(request)
@@ -419,6 +391,7 @@ export function claudeCode(
             // Nothing after the proposal interrupt is parsed: Claude Code's error
             // result for the closed helper connection is not an MCP answer.
             if (bridge?.interrupted || session.failure) break;
+            if (sandbox && (await renews(sandbox.signIn, message))) continue;
             stream.accept(message);
             if (message.type === "result") session.endInput();
           }
@@ -439,6 +412,30 @@ export function claudeCode(
         if (bridge?.interrupted) return stream.proposed(bridge.finish());
         return stream.finish();
 
+        /**
+         * Claude Code's access runs out every few hours. It then looks for its sign-in,
+         * finds it covered and ends the turn. It goes on with the file uncovered, until
+         * the model answers: by then it has renewed and saved it. True hides the message.
+         */
+        async function renews(
+          signIn: Sandbox["signIn"],
+          message: Message,
+        ): Promise<boolean> {
+          if (
+            message.type === "assistant" &&
+            message.error === "authentication_failed"
+          )
+            return (renewing = signIn.active);
+          if (message.type === "result" && renewing) {
+            renewing = false;
+            stream.pause(message);
+            await signIn.unlock();
+            session.release("Continue.");
+            return true;
+          }
+          if (message.type === "stream_event") await signIn.lock();
+          return false;
+        }
         function sessionError() {
           return (
             session.failure ??
@@ -464,7 +461,7 @@ export function claudeCode(
 type Session = ReturnType<typeof startSession>;
 /**
  * One Agent SDK session with the restricted controls qualified in probe 01. The
- * prompt is withheld until `release`, and the binary runs in its own process group.
+ * prompt is withheld until `release`, which can also add a later one, and the binary runs in its own process group.
  */
 function startSession(
   sdk: AgentSdk,
@@ -479,9 +476,8 @@ function startSession(
     unrestricted?: boolean;
     /** Sandboxed mode: Claude Code's own tools, asking first. */
     native?: {
-      /** The SDK's sandbox around the process. The version check starts without it. */
-      launch?: Pick<Sandbox, "command" | "prefix">;
-      sandbox: ReturnType<typeof commandSandbox>;
+      /** The SDK's sandbox around the process. */
+      launch: Pick<Sandbox, "command" | "prefix">;
       /** Folders besides the run's that `Read` may open; the sandbox mounts them read-only. */
       readable?: string[];
       canUseTool(
@@ -510,11 +506,13 @@ function startSession(
     }
   };
   let release!: (text: string | undefined) => void;
-  const gate = new Promise<string | undefined>(
-    (resolve) => (release = resolve),
-  );
+  const next = () =>
+    new Promise<string | undefined>((resolve) => (release = resolve));
+  let gate = next();
   let done!: () => void;
-  const finished = new Promise<void>((resolve) => (done = resolve));
+  const finished = new Promise<undefined>(
+    (resolve) => (done = () => resolve(undefined)),
+  );
   const stop = (error?: DriverError) => {
     failure ??= error;
     release(undefined);
@@ -526,16 +524,18 @@ function startSession(
     killTimer.unref();
   };
   const prompt = (async function* () {
-    const text = await gate;
-    if (text === undefined) return;
-    yield {
-      type: "user" as const,
-      message: { role: "user" as const, content: text },
-      parent_tool_use_id: null,
-      session_id: "",
-    };
-    // Keep input open until the turn's result, as the qualified probe did.
-    await finished;
+    // Input stays open until the last turn's result, as the qualified probe kept it.
+    for (;;) {
+      const text = await Promise.race([gate, finished]);
+      if (text === undefined) return;
+      gate = next();
+      yield {
+        type: "user" as const,
+        message: { role: "user" as const, content: text },
+        parent_tool_use_id: null,
+        session_id: "",
+      };
+    }
   })();
   const allowedTools = bridge
     ? bridge.config.enabled_tools.map((tool) => `mcp__${bridge.name}__${tool}`)
@@ -571,7 +571,6 @@ function startSession(
         autoMemoryEnabled: false,
         fallbackModel: [],
         switchModelsOnFlag: false,
-        ...(native ? { sandbox: native.sandbox } : {}),
       },
       persistSession: false,
       ...(native
@@ -599,7 +598,7 @@ function startSession(
         signal: AbortSignal;
       }) {
         spawned = true;
-        const [command, args] = native?.launch
+        const [command, args] = native
           ? [
               native.launch.command,
               [
@@ -688,7 +687,7 @@ function startSession(
   });
   return {
     query,
-    release,
+    release: (text: string) => release(text),
     /** End input after the turn's result so the binary exits normally. */
     endInput: done,
     stop: (error?: DriverError) => {
@@ -851,45 +850,6 @@ export const claudeRule: CliRule = {
   },
 };
 
-/**
- * Checked only for sandboxed runs. Without the tools that Claude Code's own sandbox needs,
- * a version that honours the demand for it must refuse to start. See
- * docs/provider-runtimes.md for what this does not prove.
- */
-const claudeSandboxRule: CliRule = {
-  ...claudeRule,
-  name: "Claude Code (sandboxed mode)",
-  async prove({ directory, binary, env, signal }) {
-    const session = startSession(await agentSdk(), {
-      binary,
-      env: { ...env, ...withoutUpdater, PATH: directory },
-      cwd: directory,
-      apiMode: false,
-      native: {
-        sandbox: commandSandbox(directory),
-        canUseTool: async () => ({ behavior: "deny", message: "Declined." }),
-      },
-    });
-    const stop = () => session.stop();
-    signal.addEventListener("abort", stop, { once: true });
-    try {
-      const refusal = await session.query.initializationResult().then(
-        () => "",
-        (error: unknown) => String(error),
-      );
-      if (!/sandbox required/i.test(refusal))
-        throw controlFailed(
-          claudeSandboxRule,
-          "it started without the sandbox that was demanded for its commands",
-        );
-    } finally {
-      signal.removeEventListener("abort", stop);
-      session.stop();
-      await session.exited;
-    }
-  },
-};
-
 const modelId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/\[\]-]{0,199}$/);
 const catalogSchema = z
   .array(z.object({ value: modelId, resolvedModel: modelId.optional() }))
@@ -944,6 +904,8 @@ export function createClaudeStream(
   let proposalUsage: Usage | undefined;
   let initialized = false;
   let limitResetsAt: string | undefined;
+  /** Of turns that ended early and were continued. */
+  const earlier: Usage[] = [];
   let finalResult: Message | undefined,
     partialMessage = false,
     text = "";
@@ -990,7 +952,7 @@ export function createClaudeStream(
       if (native) context.reportProgress();
       if (event.type === "system" && event.subtype === "init") {
         if (
-          initialized ||
+          (initialized && !native) || // A native agent says it again for each turn.
           !Array.isArray(event.tools) ||
           !event.tools.every((tool) => typeof tool === "string") ||
           JSON.stringify([...event.tools].sort()) !==
@@ -1076,6 +1038,10 @@ export function createClaudeStream(
       }
       if (event.type === "result") finalResult = event;
     },
+    /** The end of a turn that a later one continues. */
+    pause(result: Message) {
+      earlier.push(claudeUsage(result));
+    },
     proposed(toolCalls: NonNullable<ProviderTurn["toolCalls"]>): ProviderTurn {
       if (!initialized) policyViolation();
       return { text, toolCalls, usage: proposalUsage };
@@ -1087,7 +1053,21 @@ export function createClaudeStream(
           "The CLI exited without a completed result.",
         );
       const result = claudeResult(finalResult);
-      return native ? { ...result, text } : result;
+      if (!native) return result;
+      const usage = result.usage!;
+      const total = (
+        key: "inputTokens" | "outputTokens" | "cachedInputTokens",
+      ) => sumKnownCounts(usage[key], ...earlier.map((turn) => turn[key]));
+      return {
+        ...result,
+        text,
+        usage: {
+          ...usage, // The cost already covers the whole session.
+          inputTokens: total("inputTokens"),
+          outputTokens: total("outputTokens"),
+          cachedInputTokens: total("cachedInputTokens"),
+        },
+      };
     },
   };
 }
@@ -1100,43 +1080,51 @@ function claudeResult(event: Message): ProviderTurn {
       type: z.literal("result"),
       is_error: z.boolean(),
       result: z.string().optional(),
-      total_cost_usd: z.number().optional(),
-      usage: z
-        .object({
-          input_tokens: z.number().optional(),
-          output_tokens: z.number().optional(),
-          cache_read_input_tokens: z.number().optional(),
-          cache_creation_input_tokens: z.number().optional(),
-        })
-        .optional(),
     })
     .safeParse(event);
-  if (!parsed.success)
-    throw new DriverError(
-      "INVALID_CLI_OUTPUT",
-      "The CLI did not return its expected JSON format.",
-    );
+  if (!parsed.success) throw invalidResult();
   const result = parsed.data;
   if (result.is_error || result.result === undefined)
     throw new DriverError(
       "CLI_FAILED",
       "Claude Code failed to complete the request.",
     );
-  const u = result.usage;
+  return { text: result.result, usage: claudeUsage(event) };
+}
+
+const count = z.number().optional();
+function claudeUsage(result: Message): Usage {
+  const parsed = z
+    .object({
+      total_cost_usd: count,
+      usage: z
+        .object({
+          input_tokens: count,
+          output_tokens: count,
+          cache_read_input_tokens: count,
+          cache_creation_input_tokens: count,
+        })
+        .optional(),
+    })
+    .safeParse(result);
+  if (!parsed.success) throw invalidResult();
+  const { usage: u, total_cost_usd } = parsed.data;
   return {
-    text: result.result,
-    usage: {
-      inputTokens: sumKnownCounts(
-        u?.input_tokens,
-        u?.cache_read_input_tokens,
-        u?.cache_creation_input_tokens,
-      ),
-      outputTokens: u?.output_tokens,
-      cachedInputTokens: u?.cache_read_input_tokens,
-      apiEquivalentCostUsd: result.total_cost_usd,
-    },
+    inputTokens: sumKnownCounts(
+      u?.input_tokens,
+      u?.cache_read_input_tokens,
+      u?.cache_creation_input_tokens,
+    ),
+    outputTokens: u?.output_tokens,
+    cachedInputTokens: u?.cache_read_input_tokens,
+    apiEquivalentCostUsd: total_cost_usd,
   };
 }
+const invalidResult = () =>
+  new DriverError(
+    "INVALID_CLI_OUTPUT",
+    "The CLI did not return its expected JSON format.",
+  );
 
 /** Portable application history only; never resume a private native session. */
 export function claudeToolHistory(request: ProviderRequest): string {

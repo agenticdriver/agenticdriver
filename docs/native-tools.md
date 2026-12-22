@@ -153,8 +153,6 @@ folder.
 - **[bubblewrap](https://github.com/containers/bubblewrap)** (`bwrap`), and permission
   for ordinary users to create nested user namespaces. Some distributions restrict
   this; Ubuntu does so through AppArmor.
-- For Claude Code also **[socat](http://www.dest-unreach.org/socat/)**, which its own
-  sandbox needs.
 - A Codex installed as the vendor's package: the
   [managed copy](provider-runtimes.md), or the npm package. Claude Code is a single file,
   so any installation of the native program works.
@@ -182,21 +180,25 @@ application tool may use a name that starts with `native_`.
 
 ### What is confined
 
-There are two layers. The outer one is the SDK's: bubblewrap around the whole agent
-process. The inner one is the agent's own sandbox around each command it runs.
+The agent and its commands run in **two separate sandboxes**, both the SDK's and the same
+for every agent. The agent's own sandbox holds no shell and no other program from the host.
+Where it looks for `bash`, `git` or `rg` it finds a small stand-in, which passes the command
+to the SDK. The SDK runs it in a second sandbox and returns the output.
 
-|                                               | The agent itself          | Its commands, approved or not |
-| --------------------------------------------- | ------------------------- | ----------------------------- |
-| The run's folder                              | read, write               | read, write                   |
-| Private temporary directory (1 GiB)           | read, write               | read, write                   |
-| The connection's account profile              | read, write               | **no access** (inner layer)   |
-| Network                                       | its two hosts below       | **none** (inner layer)        |
-| `/usr` and a few files in `/etc`              | read                      | read                          |
-| Home directory, SSH keys, other profiles      | not there                 | not there                     |
-| D-Bus, keyring, SSH and GPG agents, Docker    | not there                 | not there                     |
-| Host processes                                | not visible               | not visible                   |
+|                                            | The agent itself                | Its commands, approved or not |
+| ------------------------------------------ | ------------------------------- | ----------------------------- |
+| The run's folder                           | read, write                     | read, write                   |
+| Private temporary directory                | read, write                     | read, write                   |
+| The connection's sign-in                   | when it starts, and to renew it | not there                     |
+| The rest of the account profile            | read, write                     | not there                     |
+| Network                                    | its two hosts below             | **none**                      |
+| Programs in `/usr`                         | not there                       | read                          |
+| `/usr/share` and a few files in `/etc`     | read                            | read                          |
+| Home directory, SSH keys, other profiles   | not there                       | not there                     |
+| D-Bus, keyring, SSH and GPG agents, Docker | not there                       | not there                     |
+| Host processes, and the agent's            | its own only                    | their own only                |
 
-"Not there" means the outer layer never mounts it. The host's network is not there
+"Not there" means that the sandbox never mounts it. The host's network is not there
 either: the process has a private network whose only way out is an HTTP CONNECT proxy
 in the SDK. It accepts port 443 on exactly these hosts:
 
@@ -208,29 +210,33 @@ in the SDK. It accepts port 443 on exactly these hosts:
 | Claude Code | `platform.claude.com` | refreshing its own sign-in          |
 
 A Codex profile signed in with an API key uses another host and does not work in this
-mode. A Claude connection with an explicit API key is not offered it: the key would be in
-the environment that its commands inherit.
+mode, and a Claude connection with an explicit API key is not offered it.
+
+**The sign-in is covered while the agent works.** The agent reads it when it starts. Before
+it gets your text, the SDK covers the file inside the agent's sandbox, and the agent goes on
+with what it has in memory. The SDK never opens the file.
+
+- While the file is covered, the sign-in service cannot be reached. So a sign-in is never
+  renewed without being saved, which would sign the account out.
+- **Claude Code's access runs out every few hours.** When that happens during a run, its turn
+  stops. The SDK uncovers the file and tells it to continue; it renews and saves its sign-in,
+  and the file is covered again as soon as the model answers. No command can run in between.
+- **Codex renews when it starts.** If its access of several days runs out during a run, the
+  run fails with an error, the account is unharmed, and the next run renews it.
 
 **What remains:**
 
-- **The account profile rests on the agent's own sandbox.** The agent must read and refresh
-  its sign-in, so the profile is inside the outer layer. A command that broke out of the
-  inner sandbox, but not out of ours, could read this one account's sign-in and reach the
-  agent's two hosts.
-  - **Codex** gets a permission profile that denies commands any access to it, and keeps
-    that rule for approved commands. The run is stopped if Codex does not report that
-    profile as active.
-  - **Claude Code** has no inner sandbox unless it is told to. The SDK turns it on, denies
-    commands the profile and all network, and forbids commands outside it, approved or
-    not. Claude Code refuses to start if it cannot build that sandbox. Its file tools run
-    inside its own process, so `--restricted` keeps those to the run's folder, links
-    included. The SDK cannot ask Claude Code whether the deny rules are active: they were
-    proven by real runs, not by the version check.
+- **The agent holds its access in memory.** Someone who takes over the agent's own program,
+  not only its commands, could use that access at the agent's two hosts.
+- **The agents' own rules still apply** inside, as a second barrier. Codex gets a permission
+  profile that denies its commands the account profile and the network, and the run stops if
+  Codex does not report it as active. Claude Code's file tools run inside its own process;
+  `--restricted` keeps them to the run's folder, links included.
 - **Codex may change anything in the run's folder** without asking.
 - Claude Code may leave an empty `.claude` folder in a granted workspace.
 - **What the agent reads goes to the model provider**, as in every mode.
 - A sandbox shares the host's kernel. It is not a virtual machine.
-- The run's folder has no disk quota.
+- The run's folder and the temporary directory have no disk quota.
 
 ### Skills and rules
 
@@ -280,11 +286,11 @@ folder runs without asking.
 
 Claude Code asks through the Agent SDK's permission callback. It has exactly four tools:
 
-| Claude tool     | Asks first                                  | Approval name        | Arguments shown to the reviewer        |
-| --------------- | ------------------------------------------- | -------------------- | -------------------------------------- |
-| `Bash`          | yes, except for a simple read-only command  | `native_command`     | `command`, optional `reason`           |
-| `Edit`, `Write` | yes, every time                             | `native_file_change` | the `path` and its `kind`              |
-| `Read`          | **no**; it cannot leave the folder          | —                    | —                                      |
+| Claude tool     | Asks first                                 | Approval name        | Arguments shown to the reviewer |
+| --------------- | ------------------------------------------ | -------------------- | ------------------------------- |
+| `Bash`          | yes, except for a simple read-only command | `native_command`     | `command`, optional `reason`    |
+| `Edit`, `Write` | yes, every time                            | `native_file_change` | the `path` and its `kind`       |
+| `Read`          | **no**; it cannot leave the folder         | —                    | —                               |
 
 - **Claude Code decides what a simple read-only command is**, such as `ls`, `git status` or
   `cat` on a file in the folder. It runs in the same sandbox as an approved one.
@@ -303,11 +309,11 @@ The approval events are the existing `approval.requested` and
 the decision is the usual `decideApproval` call with the same subject and grant
 rules. The native activity itself is reported as `run.progress`.
 
-| Decision                    | What the agent receives   | Run                                                  |
-| --------------------------- | ------------------------- | ---------------------------------------------------- |
-| `approve`                   | a yes for this call only  | continues                                            |
-| `deny`, or approval expiry  | a no                      | continues; the agent is told the action was declined |
-| `cancel`, abort, disconnect | none; process ends        | `run.cancelled`                                      |
+| Decision                    | What the agent receives  | Run                                                  |
+| --------------------------- | ------------------------ | ---------------------------------------------------- |
+| `approve`                   | a yes for this call only | continues                                            |
+| `deny`, or approval expiry  | a no                     | continues; the agent is told the action was declined |
+| `cancel`, abort, disconnect | none; process ends       | `run.cancelled`                                      |
 
 Approval never grants "for the session" or a standing rule. **An approved command is
 still confined** as in the table above: approving a download or a write to another
@@ -337,7 +343,8 @@ declined.
 [`scripts/qualify-sandboxed-mode.mjs`](../scripts/qualify-sandboxed-mode.mjs) runs the
 real check beside the host, and the
 records of 2026-12-22 have the results for
-[Codex](validation/provider-harness-14-2026-12-22.md) and
+[both agents in the separate sandboxes](validation/provider-harness-17-2026-12-22.md),
+and before that [Codex](validation/provider-harness-14-2026-12-22.md) and
 [Claude Code](validation/provider-harness-07-2026-12-22.md).
 
 ## On-device mode (Codex) — unreleased

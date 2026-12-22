@@ -104,6 +104,7 @@
   },
   "files": [
     "dist",
+    "native/stand-in-linux-x64",
     "protocol",
     "README.md",
     "CHANGELOG.md",

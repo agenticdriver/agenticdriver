@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, existsSync, lstatSync, readlinkSync } from "node:fs";
 import {
@@ -9,10 +10,14 @@ import {
   readdir,
   realpath,
   rm,
+  writeFile,
 } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   MAX_RETURNED_CONTENT,
   MAX_RETURNED_FILES,
@@ -21,7 +26,14 @@ import {
   type OmittedArtifacts,
 } from "./context-types.js";
 import { DriverError } from "./errors.js";
+import { LoginLock, type Cover } from "./login-lock.js";
 import { runProcess } from "./providers/cli-process.js";
+import {
+  COMMANDS_PATH,
+  serveCommands,
+  STAND_INS,
+  type CommandRequest,
+} from "./sandboxed-commands.js";
 
 /**
  * The one owner of the OS sandbox for a native agent that uses its own tools: mounts,
@@ -41,6 +53,11 @@ export async function connectProxy(
   path: string,
   hosts: readonly string[],
   dial = (host: string) => connect({ host, port: 443, allowHalfOpen: true }),
+  /** Hosts to ask for before each connection. Returns what to do when it ends. */
+  gate?: {
+    hosts: readonly string[];
+    connecting(close: () => void): (() => void) | undefined;
+  },
 ): Promise<() => Promise<void>> {
   const sockets = new Set<Socket>();
   const track = (socket: Socket) => {
@@ -63,11 +80,16 @@ export async function connectProxy(
       const host = /^CONNECT ([a-zA-Z0-9.-]+):443 HTTP\/1\.1\r\n/.exec(
         head.toString("latin1"),
       )?.[1];
-      if (!host || !hosts.includes(host.toLowerCase())) {
+      const name = host?.toLowerCase();
+      const ended = !gate?.hosts.includes(name ?? "")
+        ? () => {}
+        : gate.connecting(() => client.destroy());
+      if (!host || !hosts.includes(name!) || !ended) {
         client.end(refusal);
         client.resume();
         return;
       }
+      client.once("close", ended);
       const upstream = dial(host);
       track(upstream);
       upstream.on("error", () => client.destroy());
@@ -95,12 +117,14 @@ export async function connectProxy(
 const PROXY_PORT = 3128;
 /**
  * Runs in the private network, outside the agent's sandbox: forwards the loopback proxy
- * port to the host's Unix socket, then starts the sandbox there. A script string, so it
- * runs the same from source, from `dist` and under Electron's Node.
+ * port to the host's Unix socket, then starts the sandbox there and covers or uncovers the
+ * sign-in inside it when the host says so. A script string, so it runs the same from
+ * source, from `dist` and under Electron's Node.
  */
 const forwarder = `
 const { connect, createServer } = require("node:net");
-const [socket, port, command, ...args] = process.argv.slice(1);
+const { spawn } = require("node:child_process");
+const [socket, port, control, helper, locked, file, command, ...args] = process.argv.slice(1);
 createServer({ allowHalfOpen: true }, (client) => {
   const host = connect({ path: socket, allowHalfOpen: true });
   client.pipe(host).pipe(client);
@@ -109,9 +133,27 @@ createServer({ allowHalfOpen: true }, (client) => {
     a.once("close", () => b.destroy());
   }
 }).listen(Number(port), "127.0.0.1", () => {
-  const child = require("node:child_process").spawn(command, args, { stdio: "inherit" });
+  const child = spawn(command, ["--info-fd", "3", ...args], { stdio: ["inherit", "inherit", "inherit", "pipe"] });
   child.once("error", () => process.exit(127));
   child.once("exit", (code) => process.exit(code ?? 1));
+  let info = "";
+  child.stdio[3].on("data", (data) => (info += data));
+  child.stdio[3].once("end", () => {
+    if (!info) return;
+    const pid = String(JSON.parse(info)["child-pid"]);
+    const host = connect(control);
+    host.on("error", () => process.exit(1));
+    let pending = "";
+    host.on("data", (data) => {
+      const lines = (pending += data).split("\\n");
+      pending = lines.pop();
+      for (const state of lines)
+        spawn(helper, [state, pid, locked, "/run/agenticdriver/locked", file],
+          { argv0: "agenticdriver-lock", stdio: "ignore" })
+          .on("error", () => host.destroy())
+          .on("exit", (code) => host.write(code ? "failed\\n" : "done\\n"));
+    });
+  });
 });`;
 
 // ---- Mounts. ----
@@ -146,14 +188,29 @@ const certificates = [
 
 /** Where a run's setup-profile skills are inside the sandbox. */
 export const SKILLS_PATH = "/opt/agenticdriver/skills";
+/** Programs an agent brings for its commands, such as Codex's `rg`. */
+const TOOLS_PATH = "/opt/agenticdriver/tools";
+const LOCKED_PATH = "/run/agenticdriver/locked";
+/** See native/stand-in. */
+const standIn = fileURLToPath(
+  new URL("../native/stand-in-linux-x64", import.meta.url),
+);
 
+interface Mount {
+  source: string;
+  target: string;
+}
 export interface SandboxInput {
   /** Canonical folder the agent works in. Writable, at the same path inside. */
   root: string;
   /** The account profile. Writable, because the vendor's CLI refreshes its sign-in there. */
   profile: string;
   /** Vendor program files, read-only at a fixed path inside. */
-  programs: readonly { source: string; target: string }[];
+  programs: readonly Mount[];
+  /** Programs in the vendor's files that could run a command. The stand-in covers them. */
+  shells?: readonly string[];
+  /** Vendor programs for the agent's commands, by the name the commands use. */
+  tools?: readonly { source: string; name: string }[];
   /** Skill folders of a setup profile, read-only at `SKILLS_PATH`. */
   skills?: string;
   /** Files of the profile that the agent must not see, by their paths inside it. */
@@ -161,15 +218,112 @@ export interface SandboxInput {
   /** From `cliEnvironment()`; the sandbox keeps only what still means something inside. */
   env: NodeJS.ProcessEnv;
 }
+/** The host's own files for one run. */
+interface Private {
+  tmp: string;
+  commands: string;
+  locked: string;
+}
 
-/** Bubblewrap arguments as data. Whatever is not mounted here does not exist inside. */
-export function sandboxArguments(input: SandboxInput): string[] {
-  const readOnly = (path: string) => ["--ro-bind", path, path];
+const readOnly = (path: string) => ["--ro-bind", path, path];
+const isolated = [
+  ...["user", "pid", "ipc", "uts"].map((name) => `--unshare-${name}`),
+  "--unshare-cgroup-try",
+  "--die-with-parent",
+  "--new-session",
+];
+const kernel = ["--proc", "/proc", "--dev", "/dev"];
+const system = () =>
+  etc
+    .map((name) => `/etc/${name}`)
+    .filter((path) => existsSync(path))
+    .flatMap(readOnly);
+const skillsMount = ({ skills }: SandboxInput) =>
+  skills ? ["--ro-bind", skills, SKILLS_PATH] : [];
+
+/** The shared libraries of a program, as its loader finds them. None for a static one. */
+async function libraries(program: string): Promise<Mount[]> {
+  const listed = await promisify(execFile)("ldd", [program]).then(
+    ({ stdout }) => stdout,
+    () => "", // Not a dynamic program, or not a file. It then fails to start inside.
+  );
+  return Promise.all(
+    [...listed.matchAll(/(?:=> |^\s*)(\/\S+) \(0x/gm)].map(
+      async ([, path]) => ({
+        source: await realpath(path!),
+        target: path!,
+      }),
+    ),
+  );
+}
+
+/**
+ * The agent's own sandbox, as data. Whatever is not mounted here does not exist inside:
+ * besides the agent there is only the stand-in, so nothing here can run a command.
+ */
+export function sandboxArguments(
+  input: SandboxInput,
+  own: Private,
+  linked: readonly Mount[] = [],
+): string[] {
   return [
-    ...["user", "pid", "ipc", "uts"].map((name) => `--unshare-${name}`),
-    "--unshare-cgroup-try",
-    "--die-with-parent",
-    "--new-session",
+    ...isolated,
+    ...["--symlink", "usr/bin", "/bin"],
+    ...STAND_INS.flatMap((name) => ["--ro-bind", standIn, `/usr/bin/${name}`]),
+    ...new Map(
+      [...linked, ...input.programs].map(({ source, target }) => [
+        target,
+        ["--ro-bind", source, target],
+      ]),
+    ).values(),
+    ...(input.shells ?? []).flatMap((path) => ["--ro-bind", standIn, path]),
+    // Links in /etc lead here on Debian. Certificates and time zones, no programs.
+    ...["/usr/share/ca-certificates", "/usr/share/zoneinfo"]
+      .filter((path) => existsSync(path))
+      .flatMap(readOnly),
+    ...system(),
+    ...certificates.flatMap((name) =>
+      input.env[name] ? readOnly(input.env[name]) : [],
+    ),
+    ...kernel,
+    ...["--bind", own.tmp, "/tmp"],
+    ...["--bind", own.commands, COMMANDS_PATH],
+    ...["--ro-bind", own.locked, LOCKED_PATH],
+    ...skillsMount(input),
+    ...["--bind", input.profile, input.profile],
+    ...(input.hidden ?? []).flatMap((path) => [
+      "--ro-bind",
+      "/dev/null",
+      join(input.profile, path),
+    ]),
+    ...["--bind", input.root, input.root],
+    // The directories bubblewrap created to hold these mounts.
+    ...["--remount-ro", "/"],
+    ...["--chdir", input.root],
+  ].flat();
+}
+
+/** The sandbox of one command: the system's programs and the run's folder. No sign-in, no network. */
+export function commandArguments(
+  input: SandboxInput,
+  own: Pick<Private, "tmp">,
+  request: CommandRequest,
+): string[] {
+  const tools = input.tools ?? [];
+  const environment = {
+    HOME: input.env.HOME,
+    USER: input.env.USER,
+    LOGNAME: input.env.LOGNAME,
+    LANG: input.env.LANG,
+    LC_ALL: input.env.LC_ALL,
+    PATH: `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin${tools.length ? `:${TOOLS_PATH}` : ""}`,
+    TMPDIR: "/tmp",
+    PAGER: "cat",
+    GIT_PAGER: "cat",
+  };
+  return [
+    ...isolated,
+    "--unshare-net",
     ...readOnly("/usr"),
     ...["/bin", "/sbin", "/lib", "/lib32", "/lib64"].flatMap((path) => {
       const info = lstatSync(path, { throwIfNoEntry: false });
@@ -178,43 +332,28 @@ export function sandboxArguments(input: SandboxInput): string[] {
         ? ["--symlink", readlinkSync(path), path]
         : readOnly(path);
     }),
-    ...etc
-      .map((name) => `/etc/${name}`)
-      .filter((path) => existsSync(path))
-      .flatMap(readOnly),
-    ...certificates.flatMap((name) =>
-      input.env[name] ? readOnly(input.env[name]) : [],
-    ),
-    "--proc",
-    "/proc",
-    "--dev",
-    "/dev",
-    "--size",
-    String(1024 ** 3),
-    "--tmpfs",
-    "/tmp",
-    ...input.programs.flatMap(({ source, target }) => [
+    ...system(),
+    ...kernel,
+    ...["--bind", own.tmp, "/tmp"],
+    ...tools.flatMap(({ source, name }) => [
       "--ro-bind",
       source,
-      target,
+      `${TOOLS_PATH}/${name}`,
     ]),
-    ...(input.skills ? ["--ro-bind", input.skills, SKILLS_PATH] : []),
-    "--bind",
-    input.profile,
-    input.profile,
-    ...(input.hidden ?? []).flatMap((path) => [
-      "--ro-bind",
-      "/dev/null",
-      join(input.profile, path),
-    ]),
-    "--bind",
-    input.root,
-    input.root,
-    // The directories bubblewrap created to hold these mounts.
-    "--remount-ro",
-    "/",
-    "--chdir",
-    input.root,
+    ...skillsMount(input),
+    ...["--bind", input.root, input.root],
+    ...["--remount-ro", "/"],
+    ...[
+      "--chdir",
+      contains(input.root, request.cwd) ? request.cwd : input.root,
+    ],
+    "--clearenv",
+    ...Object.entries(environment).flatMap(([name, value]) =>
+      value === undefined ? [] : ["--setenv", name, value],
+    ),
+    "--",
+    request.name,
+    ...request.args,
   ];
 }
 
@@ -232,7 +371,8 @@ function sandboxEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
         ...certificates,
       ].flatMap((key) => (env[key] === undefined ? [] : [[key, env[key]]])),
     ),
-    PATH: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    PATH: "/usr/bin:/bin",
+    SHELL: "/bin/bash",
     TMPDIR: "/tmp",
     HTTPS_PROXY: proxy,
     https_proxy: proxy,
@@ -264,13 +404,69 @@ export interface Sandbox {
   /** Put the program, by its path inside, and its arguments after these. */
   prefix: string[];
   env: NodeJS.ProcessEnv;
+  /**
+   * The cover over the agent's sign-in. Lock it once the agent has started and read it,
+   * before it gets any text; the agent goes on with what it holds in memory. An agent that
+   * must renew its sign-in then fails, and is asked to go on with the file unlocked until
+   * the model answers.
+   */
+  signIn: Pick<LoginLock, "active" | "lock" | "unlock">;
   /** Call once the process has exited. */
   close(): Promise<void>;
 }
 
-/** Build the sandbox for one process. `hosts` is all of the network it gets. */
+/** Sends the state of the cover to the process beside the sandbox. */
+async function coverControl(path: string) {
+  let beside: Socket | undefined;
+  let answered: ((line: string) => void) | undefined;
+  let arrived!: () => void;
+  const connected = new Promise<void>((resolve) => (arrived = resolve));
+  const server = createServer((socket) => {
+    beside = socket;
+    socket.on("error", () => {});
+    socket.on("data", (data) => answered?.(data.toString()));
+    socket.once("close", () => answered?.("closed"));
+    arrived();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(path, resolve);
+  });
+  return {
+    async cover(state: Cover) {
+      await Promise.race([
+        connected,
+        delay(10_000, undefined, { ref: false }).then(() => {
+          throw unavailable("The sandbox did not start.");
+        }),
+      ]);
+      const answer = await new Promise<string>((resolve) => {
+        answered = resolve;
+        if (beside!.destroyed) resolve("closed");
+        else beside!.write(state + "\n");
+      });
+      if (answer !== "done\n")
+        throw unavailable("The sign-in could not be hidden from the agent.");
+    },
+    close() {
+      beside?.destroy();
+      server.close();
+    },
+  };
+}
+
+/** Build the sandbox for one process. */
 export async function openSandbox(
-  input: SandboxInput & { hosts: readonly string[] },
+  input: SandboxInput & {
+    /** All of the network it gets. */
+    hosts: readonly string[];
+    signIn: {
+      /** The file in the profile that holds the sign-in. */
+      file: string;
+      /** Those of `hosts` that renew it. */
+      hosts: readonly string[];
+    };
+  },
 ): Promise<Sandbox> {
   if (!(await folderAllowed(input.root, input.profile)))
     throw new DriverError(
@@ -279,67 +475,124 @@ export async function openSandbox(
     );
   // A Unix socket path is limited to about 100 bytes.
   const base = tmpdir().length > 60 ? "/tmp" : tmpdir();
-  const directory = await mkdtemp(join(base, "agenticdriver-proxy-"));
+  const directory = await mkdtemp(join(base, "agenticdriver-box-"));
+  const closing: (() => unknown)[] = [
+    () => removeFolder(directory).catch(() => {}),
+  ];
+  const close = async () => {
+    for (const step of closing.splice(0).reverse()) await step();
+  };
   try {
+    const own = {
+      tmp: join(directory, "tmp"),
+      commands: join(directory, "commands"),
+      locked: join(directory, "locked"),
+    };
+    await mkdir(own.tmp, { mode: 0o700 });
+    await writeFile(own.locked, "", { mode: 0 });
+    // The time an agent sees that renews its sign-in while it starts. See login-lock.ts.
+    // `touch`, because Node cannot copy a time exactly. Without a file it fails, and the
+    // agent will say that it is not signed in.
+    await promisify(execFile)("touch", [
+      ...["-r", join(input.profile, input.signIn.file), own.locked],
+    ]).catch(() => {});
+    closing.push(
+      await serveCommands(own.commands, (request) => ({
+        command: "bwrap",
+        args: commandArguments(input, own, request),
+      })),
+    );
+    const control = await coverControl(join(directory, "control.sock"));
+    closing.push(control.close);
+    let network: (() => Promise<void>) | undefined;
+    const login = new LoginLock({
+      profile: input.profile,
+      file: input.signIn.file,
+      cover: control.cover,
+      // Without the network the agent can only fail.
+      failed: () => void network?.(),
+    });
+    closing.push(() => login.close());
     const socket = join(directory, "proxy.sock");
-    const close = await connectProxy(socket, input.hosts);
+    network = await connectProxy(socket, input.hosts, undefined, {
+      hosts: input.signIn.hosts,
+      connecting: (end) => login.connecting(end),
+    });
+    closing.push(network);
+    const linked = await Promise.all(
+      input.programs.map(({ source }) => libraries(source)),
+    );
     return {
       command: "bwrap",
       prefix: [
         ...["--dev-bind", "/", "/", "--proc", "/proc", "--die-with-parent"],
         ...["--unshare-user", "--unshare-net", "--unshare-pid"],
         ...[process.execPath, "-e", forwarder, "--", socket],
-        ...[String(PROXY_PORT), "bwrap", ...sandboxArguments(input)],
+        ...[String(PROXY_PORT), join(directory, "control.sock"), standIn],
+        ...[own.locked, join(input.profile, input.signIn.file)],
+        ...["bwrap", ...sandboxArguments(input, own, linked.flat())],
       ],
       env: {
         ...sandboxEnvironment(input.env),
         ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
       },
-      async close() {
-        await close();
-        await rm(directory, { recursive: true, force: true });
-      },
+      signIn: login,
+      close,
     };
   } catch (error) {
-    await rm(directory, { recursive: true, force: true });
+    await close();
     throw error;
   }
 }
 
 let ready = false;
 /**
- * Build the whole sandbox once, with a second one nested in it as the vendor's own
- * sandbox will be. A failure is never remembered, and nothing weaker is tried.
+ * Build everything once without an agent: a command through the stand-in, and the cover
+ * over a file. A failure is never remembered, and nothing weaker is tried.
  */
 export async function checkSandbox(signal: AbortSignal): Promise<void> {
   if (ready) return;
-  if (process.platform !== "linux")
-    throw unavailable("Sandboxed runs need a Linux host.");
+  if (process.platform !== "linux" || process.arch !== "x64")
+    throw unavailable("Sandboxed runs need a Linux x64 host.");
   const folder = await freshFolder();
   let sandbox: Sandbox | undefined;
   try {
     const [root, profile] = [join(folder, "root"), join(folder, "profile")];
     await mkdir(root);
     await mkdir(profile);
-    sandbox = await openSandbox({
+    await writeFile(join(profile, "sign-in"), "");
+    const box = (sandbox = await openSandbox({
       root,
       profile,
       programs: [],
       env: {},
       hosts: [],
-    });
-    await runProcess(
-      sandbox.command,
+      signIn: { file: "sign-in", hosts: [] },
+    }));
+    let send!: (data: string) => void;
+    let stop!: () => void;
+    const output = await runProcess(
+      box.command,
       [
-        ...sandbox.prefix,
-        ...["bwrap", "--unshare-user", "--unshare-pid", "--unshare-net"],
-        ...["--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "true"],
+        ...box.prefix,
+        "/bin/sh",
+        "-c",
+        "echo started; read -r line; echo $line",
       ],
       {
-        env: sandbox.env,
+        env: box.env,
         signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+        onStart(write, end) {
+          send = write;
+          stop = end;
+        },
+        onLine(line) {
+          if (line === "started")
+            void box.signIn.lock().then(() => send("covered\n"), stop);
+        },
       },
     );
+    if (output !== "started\ncovered\n") throw new Error("No cover.");
     ready = true;
   } catch (error) {
     signal.throwIfAborted();

@@ -161,6 +161,7 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
+      - run: node scripts/build-stand-in.mjs --check
       - run: npm run check
       - run: npm run protocol && git diff --exit-code -- protocol
       - run: npm run test:package

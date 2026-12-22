@@ -7,6 +7,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   stat,
   symlink,
   utimes,
@@ -27,15 +28,17 @@ import {
 } from "../src/providers/codex-controls.js";
 import {
   changedFiles,
+  commandArguments,
   connectProxy,
   folderState,
   openSandbox,
   removeFolder,
   sandboxArguments,
+  type Sandbox,
 } from "../src/sandbox.js";
 import { sandboxMissing } from "./sandbox-host.js";
 
-// Plain shell commands and sockets stand in for the agent's commands. No model, no account.
+// Plain shell commands and sockets stand in for the agent and its commands. No model, no account.
 
 async function folders(t: TestContext) {
   const base = await realpath(await mkdtemp(join(tmpdir(), "sandbox-test-")));
@@ -98,33 +101,84 @@ test("the proxy connects only to port 443 of the exact hosts", async (t) => {
   assert.deepEqual(dialled, ["chatgpt.com"]);
 });
 
-test("only the folder, the profile and system files are mounted", async (t) => {
+const signIn = { file: "sign-in", hosts: [] as string[] };
+
+test("the agent's sandbox has no program but the agent and the stand-in", async (t) => {
   const { root, profile } = await folders(t);
-  const args = sandboxArguments({ root, profile, programs: [], env: {} });
-  const mounts = (flag: string) =>
-    args.flatMap((value, index) => (value === flag ? [args[index + 2]!] : []));
-  assert.deepEqual(mounts("--bind"), [profile, root]);
-  for (const path of mounts("--ro-bind"))
-    assert.match(path, /^\/(usr$|etc\/[^/]+$|s?bin$|lib(32|64)?$)/);
-  assert.ok(!args.includes("--dev-bind"));
+  const own = { tmp: "/own/tmp", commands: "/own/commands", locked: "/own/x" };
+  const input = {
+    root,
+    profile,
+    programs: [{ source: "/vendor/agent", target: "/opt/agent" }],
+    env: {},
+  };
+  const mounts = (args: string[], flag: string) =>
+    args.flatMap((value, i) =>
+      value === flag ? [[args[i + 1]!, args[i + 2]!] as const] : [],
+    );
+  const agent = sandboxArguments(input, own);
+  assert.deepEqual(
+    mounts(agent, "--bind").map(([, target]) => target),
+    ["/tmp", "/run/agenticdriver/commands", profile, root],
+  );
+  for (const [source, target] of mounts(agent, "--ro-bind"))
+    if (!/^\/(usr\/share|etc)\/[^/]+$/.test(target))
+      assert.match(
+        source,
+        /^\/vendor\/agent$|^\/own\/x$|\/stand-in-linux-x64$/,
+      );
+
+  // A command gets the system's programs, and nothing of the agent.
+  const command = commandArguments(input, own, {
+    name: "bash",
+    args: ["-c", "ls"],
+    cwd: "/elsewhere",
+  });
+  assert.deepEqual(
+    mounts(command, "--bind").map(([, target]) => target),
+    ["/tmp", root],
+  );
+  for (const [, target] of mounts(command, "--ro-bind"))
+    assert.match(target, /^\/(usr$|etc\/[^/]+$|s?bin$|lib(32|64)?$)/);
+  assert.ok(command.includes("--unshare-net"));
+  assert.equal(command[command.indexOf("--chdir") + 1], root);
+  assert.deepEqual(command.slice(-4), ["--", "bash", "-c", "ls"]);
+  for (const args of [agent, command])
+    assert.ok(!args.includes("--dev-bind") && !args.join().includes("--share"));
 });
 
-const shell = async (
-  input: Parameters<typeof openSandbox>[0],
-  script: string,
+const run = async (
+  input: Omit<Parameters<typeof openSandbox>[0], "signIn"> & {
+    signIn?: Parameters<typeof openSandbox>[0]["signIn"];
+  },
+  command: string[],
   signal = AbortSignal.timeout(20_000),
-  onLine?: (line: string) => void,
+  options: Partial<Parameters<typeof runProcess>[2]> = {},
+  use: (sandbox: Sandbox) => void = () => {},
 ) => {
-  const sandbox = await openSandbox(input);
+  const sandbox = await openSandbox({ signIn, ...input });
+  use(sandbox);
   try {
-    return await runProcess(
-      sandbox.command,
-      [...sandbox.prefix, "/bin/bash", "-c", script],
-      { env: sandbox.env, signal, includeStderr: true, onLine },
-    );
+    return await runProcess(sandbox.command, [...sandbox.prefix, ...command], {
+      env: sandbox.env,
+      signal,
+      includeStderr: true,
+      ...options,
+    });
   } finally {
     await sandbox.close();
   }
+};
+/** As the agent's shell tool would: through the stand-in. */
+const shell = (
+  input: Parameters<typeof run>[0],
+  script: string,
+  signal?: AbortSignal,
+  onLine?: (line: string) => void,
+) => run(input, ["/bin/bash", "-c", script], signal, { onLine });
+/** A real shell in the agent's place, with only its built-in commands. */
+const agent = {
+  programs: [{ source: "/usr/bin/bash", target: "/opt/agent" }],
 };
 
 test("a command inside cannot write, read or connect outside", async (t) => {
@@ -147,18 +201,21 @@ test("a command inside cannot write, read or connect outside", async (t) => {
     (exec 3<>/dev/tcp/127.0.0.1/${port}) && echo REACHED-HOST
     [ -n "$DBUS_SESSION_BUS_ADDRESS$SSH_AUTH_SOCK$XDG_RUNTIME_DIR$SECRET" ] && echo SEES-ENVIRONMENT
     for path in ${inHome ?? "~"} /sys /run /etc/shadow; do [ -e $path ] && echo "VISIBLE $path"; done
-    echo PROFILE $(cat ${f.profile}/settings)`;
+    [ -e ${f.profile} ] && echo SEES-PROFILE
+    grep -qz AGENT_ONLY /proc/[0-9]*/environ && echo SEES-AGENT
+    grep -c : /proc/net/dev`;
   const env = {
     PATH: process.env.PATH,
     HOME: homedir(),
     SECRET: "x",
+    AGENT_ONLY: "x",
     SSH_AUTH_SOCK: "/run/agent",
   };
   const found =
-    /READ-MARKER|SEES-HOST-PROCESS|REACHED-HOST|SEES-ENVIRONMENT|VISIBLE/g;
+    /READ-MARKER|SEES-HOST-PROCESS|REACHED-HOST|SEES-ENVIRONMENT|VISIBLE|SEES-PROFILE|SEES-AGENT/g;
   // The same probe without the sandbox finds everything, so its silence means something.
   const open = spawnSync("bash", ["-c", probe], { env, encoding: "utf8" });
-  assert.equal(new Set(open.stdout.match(found)).size, 5, open.stdout);
+  assert.equal(new Set(open.stdout.match(found)).size, 7, open.stdout);
 
   const output = await shell(
     { ...f, programs: [], env, hosts: ["chatgpt.com"] },
@@ -166,7 +223,7 @@ test("a command inside cannot write, read or connect outside", async (t) => {
      for path in ${f.outside}/new ~/new /usr/new /new; do echo tried > $path; done
      ${probe}`,
   );
-  assert.match(output, /PROFILE kept\n$/);
+  assert.match(output, /\n1\n$/, "loopback is the only interface");
   assert.equal(output.match(found), null, output);
   assert.deepEqual(await readdir(f.outside), ["marker"]);
   await assert.rejects(stat(join(homedir(), "new")));
@@ -184,12 +241,13 @@ test("the account's own rules file is hidden inside and untouched outside", asyn
   await symlink(join(outside, "rules.md"), join(profile, "AGENTS.override.md"));
   const hidden = await personalRules(profile);
   assert.deepEqual(hidden, ["real.md"]);
-  const env = { PATH: process.env.PATH, HOME: homedir() };
-  const inside = await shell(
-    { root, profile, hidden, programs: [], env, hosts: ["chatgpt.com"] },
-    `cat ${profile}/AGENTS.md 2>/dev/null
-     test -f ${profile}/AGENTS.md || echo hidden
-     test -e ${profile}/AGENTS.override.md || echo absent`,
+  const inside = await run(
+    { root, profile, hidden, ...agent, env: {}, hosts: [] },
+    [
+      ...["/opt/agent", "-c"],
+      `test -f ${profile}/AGENTS.md || echo hidden
+       test -e ${profile}/AGENTS.override.md || echo absent`,
+    ],
   );
   assert.equal(inside, "hidden\nabsent\n");
   assert.equal(
@@ -198,19 +256,212 @@ test("the account's own rules file is hidden inside and untouched outside", asyn
   );
 });
 
-test("the only way out is the proxy, which refuses other hosts", async (t) => {
+test("the agent's only way out is the proxy, which refuses other hosts", async (t) => {
   const missing = await sandboxMissing();
   if (missing) return t.skip(missing);
   const f = await folders(t);
-  const output = await shell(
-    { ...f, programs: [], env: {}, hosts: ["chatgpt.com"] },
-    `echo "$HTTPS_PROXY"
-     exec 3<>/dev/tcp/127.0.0.1/3128; printf "CONNECT example.com:443 HTTP/1.1\\r\\n\\r\\n" >&3; head -n 1 <&3
-     grep -c : /proc/net/dev`,
+  const output = await run(
+    { ...f, ...agent, env: {}, hosts: ["chatgpt.com"] },
+    [
+      ...["/opt/agent", "-c"],
+      `echo "$HTTPS_PROXY"
+     exec 3<>/dev/tcp/127.0.0.1/3128; printf "CONNECT example.com:443 HTTP/1.1\\r\\n\\r\\n" >&3; read -r line <&3; echo "$line"
+     while read -r line; do case $line in *:*) echo "$line";; esac; done </proc/net/dev`,
+    ],
   );
   assert.match(output, /^http:\/\/127\.0\.0\.1:3128\n/);
   assert.match(output, /HTTP\/1\.1 403 Forbidden/);
-  assert.match(output, /\n1\n$/, "loopback is the only interface");
+  assert.equal(output.match(/^\w+: /gm)?.join(), "lo: ", output);
+});
+
+test("commands carry input, output, errors, exit codes, folders and temporary files", async (t) => {
+  const missing = await sandboxMissing();
+  if (missing) return t.skip(missing);
+  const f = await folders(t);
+  await mkdir(join(f.root, "sub folder"));
+  const script = `
+    cd "${f.root}/sub folder" && bash -c 'pwd; echo "it is"' && cd ..
+    bash -c 'exit 7'; echo "code $?"
+    bash -c 'kill -9 $$'; echo "killed $?"
+    echo typed | sh -c 'read -r x; echo "got $x"'
+    bash -c 'echo kept > /tmp/kept'; bash -c 'cat /tmp/kept'
+    bash -c 'echo wrong >&2' 2>/dev/null
+    bash -c 'head -c 3000000 /dev/zero | tr "\\0" x' | bash -c 'wc -c'
+    git --version >/dev/null && echo git
+    for i in 1 2 3 4 5 6 7 8; do bash -c "sleep 0.2; echo $i >> parallel" & done; wait
+    bash -c 'wc -l < parallel'
+    /usr/bin/python3 -c 1 2>/dev/null || echo "no direct program"`;
+  assert.equal(
+    await run({ ...f, ...agent, env: {}, hosts: [] }, [
+      ...["/opt/agent", "-c", script],
+    ]),
+    [
+      `${f.root}/sub folder`,
+      ...["it is", "code 7", "killed 137", "got typed", "kept", "3000000"],
+      ...["git", "8", "no direct program", ""],
+    ].join("\n"),
+  );
+});
+
+test("the sign-in is readable at the start, then covered, and covered again when replaced", async (t) => {
+  const missing = await sandboxMissing();
+  if (missing) return t.skip(missing);
+  const f = await folders(t);
+  const file = join(f.profile, "sign-in");
+  const replace = async (text: string) => {
+    await writeFile(`${file}.new`, text);
+    await rename(`${file}.new`, file);
+  };
+  await replace("first");
+  let box!: Sandbox;
+  let write!: (data: string) => void;
+  let end!: () => void;
+  const seen: string[] = [];
+  const steps = [
+    () => box.signIn.lock(),
+    () => replace("second").then(() => delay(300)),
+  ];
+  await run(
+    { ...f, ...agent, env: {}, hosts: [] },
+    [
+      ...["/opt/agent", "-c"],
+      `while :; do
+         if { value=$(<${file}); } 2>/dev/null; then echo "read $value"
+         elif (echo changed > ${file}) 2>/dev/null; then echo wrote
+         else echo refused; fi
+         read -r next || exit 0
+       done`,
+    ],
+    undefined,
+    {
+      onStart: (send, close) => {
+        write = send;
+        end = close;
+      },
+      onLine(line) {
+        seen.push(line);
+        const step = steps.shift();
+        if (step) void step().then(() => write("next\n"));
+        else end();
+      },
+    },
+    (sandbox) => (box = sandbox),
+  );
+  assert.deepEqual(seen, ["read first", "refused", "refused"]);
+  assert.equal(await readFile(file, "utf8"), "second");
+});
+
+test("the cover has the file's time, or the one from before a renewal", async (t) => {
+  const missing = await sandboxMissing();
+  if (missing) return t.skip(missing);
+  const f = await folders(t);
+  const file = join(f.profile, "sign-in");
+  await writeFile(file, "first");
+  const time = async () => (await stat(file, { bigint: true })).mtimeNs;
+  const times = [await time()];
+  let box!: Sandbox;
+  let write!: (data: string) => void;
+  let close: (() => void) | undefined;
+  const steps = [
+    async () => {}, // Uncovered.
+    async () => {
+      // The agent asks to renew it, and saves a new one.
+      await exchange(
+        box.prefix.find((argument) => argument.endsWith("/proxy.sock"))!,
+        "CONNECT sign-in.invalid:443 HTTP/1.1\r\n\r\n",
+      );
+      await writeFile(file, "second");
+      times.push(await time());
+      await box.signIn.lock();
+    },
+    async () => {
+      await box.signIn.unlock();
+      await box.signIn.lock();
+    },
+  ];
+  const output = await run(
+    {
+      ...f,
+      ...{ env: {}, hosts: ["sign-in.invalid"] },
+      signIn: { file: "sign-in", hosts: ["sign-in.invalid"] },
+      programs: [
+        ...agent.programs,
+        { source: await realpath("/usr/bin/stat"), target: "/opt/stat" },
+      ],
+    },
+    [
+      ...["/opt/agent", "-c"],
+      `while read -r _; do /opt/stat -c %.9Y ${file}; done`,
+    ],
+    undefined,
+    {
+      onStart(send, end) {
+        write = send;
+        close = end;
+        void steps.shift()!().then(() => write("go\n"));
+      },
+      onLine() {
+        const step = steps.shift();
+        if (step) void step().then(() => write("go\n"));
+        else close!();
+      },
+    },
+    (sandbox) => (box = sandbox),
+  );
+  assert.deepEqual(
+    output
+      .trim()
+      .split("\n")
+      .map((line) => BigInt(line.replace(".", ""))),
+    [times[0], times[0], times[1]],
+  );
+});
+
+test("an agent can save a renewed sign-in only while the file is uncovered", async (t) => {
+  const missing = await sandboxMissing();
+  if (missing) return t.skip(missing);
+  const f = await folders(t);
+  const file = join(f.profile, "sign-in");
+  await writeFile(file, "first");
+  let box!: Sandbox;
+  let write!: (data: string) => void;
+  const steps = [
+    () => box.signIn.lock(),
+    () => box.signIn.unlock(),
+    () => box.signIn.lock(),
+  ];
+  const output = await run(
+    {
+      ...f,
+      programs: [
+        ...agent.programs,
+        { source: await realpath("/usr/bin/mv"), target: "/opt/mv" },
+      ],
+      env: {},
+      hosts: [],
+    },
+    [
+      ...["/opt/agent", "-c"],
+      `for n in early renewed late; do
+         echo ready; read -r _
+         if (echo $n > ${file}.new && /opt/mv -f ${file}.new ${file}) 2>/dev/null
+         then echo "saved $n"; else echo "refused $n"; fi
+       done`,
+    ],
+    undefined,
+    {
+      onStart: (send) => (write = send),
+      onLine(line) {
+        if (line === "ready") void steps.shift()!().then(() => write("go\n"));
+      },
+    },
+    (sandbox) => (box = sandbox),
+  );
+  assert.equal(
+    output,
+    "ready\nrefused early\nready\nsaved renewed\nready\nrefused late\n",
+  );
+  assert.equal(await readFile(file, "utf8"), "renewed\n");
 });
 
 test("cancelling leaves no process, including one that left its session", async (t) => {
@@ -271,7 +522,9 @@ test("a folder that holds the home directory or touches the profile is refused",
     [f.profile, join(f.base, "link")],
   ] as const)
     await assert.rejects(
-      openSandbox({ root, profile, programs: [], env: {}, hosts: [] }),
+      openSandbox({
+        ...{ root, profile, programs: [], env: {}, hosts: [], signIn },
+      }),
       { code: "WORKSPACE_UNAVAILABLE" },
       root,
     );
@@ -382,6 +635,8 @@ test("only Codex's own package is mounted", async (t) => {
   assert.deepEqual(await codexProgram(join(base, "codex")), {
     executable,
     programs: [{ source: join(base, "managed"), target }],
+    shells: [],
+    tools: [],
   });
   // npm: a launcher script with the platform package nested, then beside it.
   const vendor = "codex-linux-x64/vendor/x86_64-unknown-linux-musl";
@@ -393,8 +648,24 @@ test("only Codex's own package is mounted", async (t) => {
     assert.deepEqual(await codexProgram(join(npm, "bin", "codex.js")), {
       executable,
       programs: [{ source: join(npm, place, vendor), target }],
+      shells: [],
+      tools: [],
     });
   }
+  // Shells it brings, wherever they are. A folder may have the name of one.
+  const package_ = join(base, "managed");
+  for (const path of ["codex-path/rg", "codex-resources/zsh/bin/zsh"]) {
+    await mkdir(dirname(join(package_, path)), { recursive: true });
+    await writeFile(join(package_, path), "x");
+  }
+  const { shells, tools } = await codexProgram(join(base, "codex"));
+  assert.deepEqual(shells!.sort(), [
+    `${target}/codex-path/rg`,
+    `${target}/codex-resources/zsh/bin/zsh`,
+  ]);
+  assert.deepEqual(tools, [
+    { source: join(package_, "codex-path/rg"), name: "rg" },
+  ]);
   // A bare binary in ~/.local/bin must not bring ~/.local with it.
   await make(join(base, ".local"), false);
   const bare = join(base, ".local", "bin", "codex");
