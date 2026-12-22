@@ -136,12 +136,16 @@ test("a command inside cannot write, read or connect outside", async (t) => {
   await new Promise<void>((resolve) => host.listen(0, "127.0.0.1", resolve));
   t.after(() => host.close());
   const port = (host.address() as AddressInfo).port;
+  // The home path itself may exist, empty, to hold a folder mounted below it.
+  const inHome = (await readdir(homedir()))
+    .map((name) => join(homedir(), name))
+    .find((path) => !/[^\w./-]/.test(path) && !f.root.startsWith(path + "/"));
   const probe = `
     cat ${f.outside}/marker && echo READ-MARKER
     kill -0 ${process.pid} && echo SEES-HOST-PROCESS
     (exec 3<>/dev/tcp/127.0.0.1/${port}) && echo REACHED-HOST
     [ -n "$DBUS_SESSION_BUS_ADDRESS$SSH_AUTH_SOCK$XDG_RUNTIME_DIR$SECRET" ] && echo SEES-ENVIRONMENT
-    for path in ~ /sys /run /etc/shadow; do [ -e $path ] && echo "VISIBLE $path"; done
+    for path in ${inHome ?? "~"} /sys /run /etc/shadow; do [ -e $path ] && echo "VISIBLE $path"; done
     echo PROFILE $(cat ${f.profile}/settings)`;
   const env = {
     PATH: process.env.PATH,
