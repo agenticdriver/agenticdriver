@@ -112,7 +112,9 @@ every run stay in place and still fail closed.
 - account or organization policy that arrives after sign-in;
 - the format of streamed answers and usage, and that a tool proposal, denial or
   cancellation behaves as expected. Every run's parser fails closed on these;
-- that Codex workspace mode asks for approval, and that its sandbox holds;
+- that Codex asks for approval in sandboxed mode, and that its own sandbox holds. The
+  check does confirm that Codex accepts and activates the permission profile that hides
+  the account from its commands;
 - for Antigravity, everything after `initialize`, including its hook gate.
 
 ## Management contract

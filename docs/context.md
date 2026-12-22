@@ -125,7 +125,7 @@ References are reauthorized before replaying an idempotent result. Changed conte
 | All resolved/inline decoded content | 8 MiB by default; configurable up to 32 MiB             |
 | Resolved/inline text                | 1,000,000 UTF-8 bytes by default; configurable downward |
 | HTTP request body                   | Existing 1 MB encoded JSON limit still applies          |
-| Draft artifact                      | One, up to 256 KiB of UTF-8 content                     |
+| Requested draft artifact            | One, up to 256 KiB of UTF-8 content                     |
 
 The host can set `context.maxBytes` and `context.maxTextBytes` in configuration. These apply to resolver and inline content together. Resolver installation is programmatic (`configuredDriver(..., { context: { resolve } })`); remote requests cannot install one or choose its filesystem roots. References allow larger content without expanding the public request-body limit.
 
@@ -138,6 +138,8 @@ No default execution deadline or inactivity timeout is introduced. A positive `i
 `result.sources` returns the supplied source metadata plus media type, decoded byte count, SHA-256 digest, origin (`inline`/`reference`) and any reference expiry. It is a manifest of supplied evidence, not verified citations or proof that each generated claim is supported. Context is labeled as untrusted reference data and cannot grant tools or widen the app's access scope.
 
 An optional `outputArtifact` requests `text/plain`, `text/markdown` or `application/json`. JSON artifacts also require `outputSchema` and use the validated JSON output. Results contain `{ id, name, mediaType, status: "draft", content, sha256, sourceIds }`; `sourceIds` identifies supplied evidence, not claim-level support. Names are display metadata, never SDK output paths. The SDK does not write, send or accept a canonical artifact. The app verifies grounding, handles truncated output and asks for any required user approval before saving or sending it.
+
+A [sandboxed run](native-tools.md#files-that-come-back) also returns the files the agent made as draft artifacts. These can be of any type, carry a relative path as their name, and use `encoding: "base64"` when they are not text.
 
 Python exports context `TypedDict` types from `agenticdriver.context`; Go exposes `ContextInput`, `ContextSource`, `ContextManifest`, `ArtifactRequest` and `DraftArtifact`; Rust exposes the same types with a `ContextInput` enum. Each client sends the same JSON contract and preserves returned provenance/artifacts. `npm run test:clients` exercises actual reference, image and PDF round trips in all four languages over HTTP and certificate-verified HTTPS.
 

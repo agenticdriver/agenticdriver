@@ -454,3 +454,42 @@ Observed on 2026-12-22 with Claude Code 2.1.353, no account involved
   The user's 2026-12-22 decision for separate accounts supersedes it. Sign-in fails if no
   account file appears in the profile. The registry may set a credential-like
   variable only to an on/off value, never to a secret.
+
+## Sandboxed mode (slice 14)
+
+Measured on 2026-12-22 on Prometheus with the existing ChatGPT sign-in, `gpt-6-luna` at
+medium, and Codex 0.157.0 and 0.179.0
+([note](../../docs/validation/provider-harness-14-2026-12-22.md)).
+
+- **The proxy works, so the slice went ahead.** `codex app-server` completes real turns
+  with no direct network, through an HTTP CONNECT proxy given as `HTTPS_PROXY`. The smallest
+  list for a turn is **`chatgpt.com`**. `auth.openai.com` is added because Codex's source
+  sends its token refresh there; it was reachable through the proxy, but no refresh
+  happened. Codex also tried one `oaiusercontent.com` host once per process; it is refused
+  without visible effect.
+- **The forwarder is outside the agent's sandbox.** A first `bwrap` creates only the private
+  network. In it a small Node program forwards a loopback port to the proxy's Unix socket
+  and starts a second `bwrap`, the real sandbox, in the same network. Rejected: running the
+  forwarder inside the sandbox. It needed Node and the proxy socket mounted there, and
+  failed for a Node with libraries outside `/usr`.
+- **An allowlist of mounts**, not the read-only host with holes that Antigravity uses. A
+  socket or directory nobody thought of is then absent rather than exposed.
+- **Codex's permission profile replaces its `workspace-write` policy.** A profile can deny
+  reading a path. With the account profile denied, Codex keeps its sandbox for approved
+  commands too (`sandbox_override_for_first_attempt` in 0.179.0,
+  `sandbox_permissions_preserving_denied_reads` in 0.157.0). Real approved commands on both
+  versions could not read the profile or open any socket, including the proxy's. This is
+  stronger than the known limit the slice expected.
+- **So an approval can no longer let a command out.** Relaying is kept: the person still
+  sees and can refuse what the agent asks for, and slices 07 and 09 may rely on it more.
+- **`mode` with `workspace` as its folder.** The run field `workspace` stays only as the
+  folder's id and is refused without `mode: "sandboxed"`.
+- **The three `native_*` approval grants are the grant for the mode.** A fresh folder has no
+  workspace grant to check, and these names already mean "may direct a native agent".
+- **Files that do not fit are reported, not fatal.** Failing a finished run over a large
+  file would waste the work.
+- **1.4 MB of returned content**, so that the final event stays inside the 2 MB frame every
+  client enforces.
+- **Readiness is checked per run, not in `capabilities`.** The capability says the adapter
+  supports the mode. The check builds the whole sandbox with a second one nested in it, as
+  Codex will.

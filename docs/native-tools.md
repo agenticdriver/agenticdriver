@@ -100,16 +100,29 @@ recovery. The earlier [offline report](validation/codex-application-tools-2026-0
 is retained as historical protocol evidence. Capability availability does not qualify every model
 or account, and no fallback is introduced.
 
-## Workspace mode (Codex) — unreleased
+## Sandboxed mode (Codex) — unreleased
 
-Restricted mode stays the default. Workspace mode is a separate opt-in in which
-the native agent uses its **own** file and shell tools inside one folder the host
-has granted, and every permission request the agent raises reaches the
-application as an ordinary [approval](approvals.md). It is development source
-for **Codex CLI on Linux x64** only; the provider advertises
-`capabilities.workspace`.
+Restricted mode stays the default. In sandboxed mode the native agent uses its
+**own** shell and file tools to make files, such as a logo as SVG and PNG, inside an
+operating-system sandbox. The files come back with the result. It is development
+source for **Codex CLI on Linux x64** with a ChatGPT sign-in; the provider advertises
+`capabilities.sandboxed`.
 
-The host names folders; callers name only an id:
+```ts
+for await (const event of client.stream({
+  provider: "my-codex",
+  model: "gpt-6-luna",
+  mode: "sandboxed",
+  input: "Read this brand brief and make a logo as logo.svg and logo.png: …",
+  approvals: { mode: "interactive", idlePolicy: "pause" },
+})) {
+  // Decide each approval.requested; result.artifacts holds the files.
+}
+```
+
+By default the run works in a fresh private folder, deleted when the run ends. To
+work on existing files, the host names folders and callers name only an id
+(`workspace: "brand-brief"`); a remote caller never sends a path:
 
 ```json
 {
@@ -132,39 +145,101 @@ The host names folders; callers name only an id:
 }
 ```
 
-A run selects it with `workspace: "brand-brief"`. A remote caller never sends a
-path. The host resolves the configured path with `realpath` when the run starts.
-Workspace grants come from host configuration: a static token's `workspaces`, or
-the `workspaces` of a principal returned by application authentication. A paired
-connection's grant cannot name a workspace yet.
+A paired connection's grant cannot name a workspace, so it can only use the fresh
+folder.
+
+### What the host needs
+
+- **[bubblewrap](https://github.com/containers/bubblewrap)** (`bwrap`), and permission
+  for ordinary users to create nested user namespaces. Some distributions restrict
+  this; Ubuntu does so through AppArmor.
+- A Codex installed as the vendor's package: the
+  [managed copy](provider-runtimes.md), or the npm package.
+
+Every run checks this first. If the sandbox cannot be built, the run fails with
+`SANDBOX_UNAVAILABLE` before the agent starts. It never runs with less confinement.
 
 ### What is checked before dispatch
 
-A workspace run is rejected before the native agent starts unless all of these
-hold:
+A sandboxed run is rejected before the native agent starts unless all of these hold:
 
-- the provider advertises `workspace`;
-- the run names a configured workspace id, and the caller's token grants it;
+- the provider advertises `sandboxed`;
 - the run has an interactive approval policy (`approvals`, so `stream()`), or the
   host has an `approve` callback;
 - the caller's `approveTools` grant includes all three reserved names,
-  `native_command`, `native_file_change` and `native_permission`;
-- the run selects no `tools` or `applicationTools`. One run is either a workspace
-  run or an application-tool run, never both;
+  `native_command`, `native_file_change` and `native_permission`. **This is what
+  allows a remote caller to use the mode**;
+- a named workspace is configured and granted to the caller, and its folder does not
+  contain the host's home directory or the account profile;
+- the run selects no `tools` or `applicationTools`;
 - it is not a detached job.
 
 The reserved `native_*` names belong to the SDK: neither a host tool nor an
 application tool may use a name that starts with `native_`.
 
+### What is confined
+
+There are two layers. The outer one is the SDK's: bubblewrap around the whole Codex
+process. The inner one is Codex's own sandbox around each command it runs.
+
+|                                               | Codex itself              | Its commands, approved or not |
+| --------------------------------------------- | ------------------------- | ----------------------------- |
+| The run's folder                              | read, write               | read, write                   |
+| Private temporary directory (1 GiB)           | read, write               | read, write                   |
+| The connection's account profile              | read, write               | **no access** (inner layer)   |
+| Network                                       | the two hosts below       | **none** (inner layer)        |
+| `/usr` and a few files in `/etc`              | read                      | read                          |
+| Home directory, SSH keys, other profiles      | not there                 | not there                     |
+| D-Bus, keyring, SSH and GPG agents, Docker    | not there                 | not there                     |
+| Host processes                                | not visible               | not visible                   |
+
+"Not there" means the outer layer never mounts it. The host's network is not there
+either: the process has a private network whose only way out is an HTTP CONNECT proxy
+in the SDK. It accepts port 443 on exactly these hosts:
+
+| Host              | Needed for                                  |
+| ----------------- | ------------------------------------------- |
+| `chatgpt.com`     | model requests on a ChatGPT sign-in         |
+| `auth.openai.com` | Codex refreshing its own sign-in            |
+
+A Codex profile signed in with an API key uses another host and does not work in this
+mode.
+
+**What remains:**
+
+- **The account profile rests on Codex's own sandbox.** Codex must read and refresh its
+  sign-in, so the profile is inside the outer layer. The SDK gives Codex a permission
+  profile that denies commands any access to it, and Codex keeps that rule for approved
+  commands. The run is stopped if Codex does not report that profile as active. A
+  command that broke out of Codex's sandbox, but not out of ours, could read this one
+  account's sign-in and reach the two hosts.
+- **Anything in the run's folder may be changed** without asking.
+- **What the agent reads goes to the model provider**, as in every mode.
+- A sandbox shares the host's kernel. It is not a virtual machine.
+- The run's folder has no disk quota.
+
+### Files that come back
+
+After the agent has exited, every file it created or changed in the folder is added to
+`result.artifacts`, next to a requested `outputArtifact`:
+
+- `name` is the path inside the folder, with `/` separators. Check it before using it
+  as a path on your side.
+- `content` is the text, or base64 with `encoding: "base64"` for any other file.
+  `sha256` is over the file's bytes. `mediaType` follows the file's extension.
+- At most 32 files and 1.4 MB of encoded content (about 1 MB of images). Files that do
+  not fit are left out and counted in `result.omittedArtifacts`, with up to 20 names. In
+  a granted workspace they are still in the folder; in a fresh folder they are gone.
+- Only regular files are returned. Symlinks are never followed, and `.git` is skipped.
+  Deleted files are not reported.
+
+A run that fails or is cancelled returns no files.
+
 ### How permission requests are relayed
 
-Codex starts with its `workspace-write` sandbox. The folder is the working
-directory and the only writable root. `/tmp`, `$TMPDIR` and network access are
-excluded. Approval requests go to the user reviewer (`on-request`), never to
-Codex's automatic reviewer.
-
-Codex raises three approval requests, the same in 0.157.0 and 0.179.0. Each becomes one approval with a
-reserved name:
+Approval requests go to the user reviewer (`on-request`), never to Codex's automatic
+reviewer. Codex raises three, the same in 0.157.0 and 0.179.0. Each becomes one
+approval with a reserved name:
 
 | Codex request                           | Approval name        | Arguments shown to the reviewer                                |
 | --------------------------------------- | -------------------- | -------------------------------------------------------------- |
@@ -186,8 +261,11 @@ rules. The native activity itself is reported as `run.progress`.
 | `deny`, or approval expiry  | `decline`                 | continues; the agent is told the action was declined |
 | `cancel`, abort, disconnect | none; process ends        | `run.cancelled`                                      |
 
-Approval never grants "for the session" or a standing rule; each request is
-decided on its own.
+Approval never grants "for the session" or a standing rule. **An approved command is
+still confined** as in the table above: approving a download or a write to another
+folder lets the agent try, and it fails.
+
+Only what Codex asks about is relayed. Work inside the folder runs without asking.
 
 Requests that name a location outside the folder are declined by the SDK
 **without** asking the application: a file change with a path or grant root
@@ -199,25 +277,15 @@ declined.
 
 ### Limits
 
-- **In-folder actions run without asking.** Only what Codex asks about is
-  relayed. Writes inside the folder, and commands Codex's sandbox already
-  allows, run without an approval. Grant a folder only if anything in it may be
-  changed.
-- **This is not an OS boundary.** Containment is Codex's own sandbox plus the
-  relay. The sandbox lets commands _read_ outside the folder. An approved
-  command escalation runs outside Codex's sandbox, and the SDK can check its
-  working directory and requested paths but not what the shell text does. Keep
-  untrusted work in separate OS users or containers.
 - **No application tools in the same run.** The application-tool bridge closes
-  the native process for each proposal, which workspace mode cannot do.
-- **No detached jobs and no resume.** If a run fails or is cancelled after it
-  was handed to the native agent, the error has `outcome: "uncertain"`:
-  in-folder changes may already exist. This also covers a provider that failed
-  before Codex started, which over-reports. If the host restarts mid-run, the
-  stream is lost; a run with an `idempotencyKey` then replays as
-  `OPERATION_UNCERTAIN`. Pending approvals are process-local and are never
-  restored. Inspect the folder before starting a replacement run.
+  the native process for each proposal, which sandboxed mode cannot do.
+- **No detached jobs and no resume.** If a run in a granted workspace fails or is
+  cancelled after it was handed to the native agent, the error has
+  `outcome: "uncertain"`: changes in the folder may already exist. A run in a fresh
+  folder leaves nothing behind. If the host restarts mid-run, the stream is lost; a run
+  with an `idempotencyKey` then replays as `OPERATION_UNCERTAIN`. Pending approvals are
+  process-local and are never restored.
 
-[`scripts/qualify-workspace-mode.mjs`](../scripts/qualify-workspace-mode.mjs)
-runs the real check beside the host: a brand brief in the granted folder, a
-shortlist written there, every approval denied, and nothing changed outside.
+[`scripts/qualify-sandboxed-mode.mjs`](../scripts/qualify-sandboxed-mode.mjs) runs the
+real check beside the host, and the
+[2026-12-22 record](validation/provider-harness-14-2026-12-22.md) has the results.
