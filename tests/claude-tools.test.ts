@@ -365,7 +365,7 @@ test("a tool result reaching the parser before the proposal interrupt is a polic
   }
 });
 
-test("every Claude mode refuses a runtime other than the qualified 2.1.282 binary", async () => {
+test("every Claude mode refuses an executable that is not a supported Claude Code", async () => {
   // A generic executable that reports its own version; no model or CLI is substituted.
   const provider = claudeCode({ binary: process.execPath });
   const inspected = await provider.inspect!({

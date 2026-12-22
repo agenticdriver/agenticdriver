@@ -1,0 +1,448 @@
+import { mkdir, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import * as zlib from "node:zlib";
+import { z } from "zod";
+import { DriverError } from "../errors.js";
+import { SDK_VERSION } from "../sdk-version.js";
+import { controlFailed, type CliRule } from "./cli-check.js";
+import { runProcess } from "./cli-process.js";
+import { nativeMcpBridge } from "./native-mcp-bridge.js";
+
+/** Settings every Codex process gets, whatever its mode. */
+const shared = [
+  'model_provider="openai"',
+  "agents.enabled=false",
+  "features.multi_agent=false",
+  "features.multi_agent_v2=false",
+  "features.unified_exec=false",
+  "features.hooks=false",
+  "features.plugins=false",
+  "features.apps=false",
+  "features.goals=false",
+  "features.view_image=false",
+  "features.sleep_tool=false",
+  "features.browser_use=false",
+  "features.computer_use=false",
+  "features.image_generation=false",
+  "features.remote_control=false",
+  "features.memories=false",
+  "features.memory_tool=false",
+  "features.skip_host_skill_discovery=true",
+  "tools.update_plan.enabled=false",
+  "tools.experimental_request_user_input.enabled=false",
+  'web_search="disabled"',
+  "project_doc_max_bytes=0",
+  'developer_instructions=""',
+];
+export const restrictions = [
+  ...shared,
+  'approval_policy="never"',
+  "features.shell_tool=false",
+  // Since 0.179.0 `environments: []` alone leaves apply_patch and the MCP resource
+  // tools advertised. These two remove every native tool, nested or direct.
+  'features.code_mode.excluded_tool_namespaces=["functions"]',
+  "features.code_mode_only=true",
+];
+// Workspace mode: the native shell and file tools inside one granted folder, every
+// approval routed to the user reviewer. Everything else stays restricted.
+export const workspaceControls = [
+  ...shared,
+  'approval_policy="on-request"',
+  'approvals_reviewer="user"',
+  "features.request_permissions_tool=false",
+  "features.exec_permission_approvals=false",
+];
+export const appServerArguments = (controls: readonly string[]) => [
+  "app-server",
+  "--stdio",
+  "--strict-config",
+  ...controls.flatMap((value) => ["--config", value]),
+];
+
+/** `thread/start` for a restricted run (no `root`) or a workspace run. */
+export const threadParams = (input: {
+  model: string;
+  cwd: string;
+  root?: string;
+  config: Record<string, unknown>;
+}) => ({
+  model: input.model,
+  allowProviderModelFallback: false,
+  ...(input.root
+    ? {
+        cwd: input.root,
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+        sandbox: "workspace-write",
+      }
+    : {
+        cwd: input.cwd,
+        approvalPolicy: "never",
+        sandbox: "read-only",
+        environments: [],
+      }),
+  ephemeral: true,
+  selectedCapabilityRoots: [],
+  dynamicTools: [],
+  config: input.config,
+});
+
+/** `turn/start`. An omitted environment selects the default one, which carries the native tools. */
+export const turnParams = (input: {
+  threadId: string | undefined;
+  model: string;
+  root?: string;
+  effort?: string;
+  text: string;
+}) => ({
+  threadId: input.threadId,
+  model: input.model,
+  ...(input.effort ? { effort: input.effort } : {}),
+  ...(input.root
+    ? {
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+        sandboxPolicy: {
+          type: "workspaceWrite",
+          writableRoots: [input.root],
+          networkAccess: false,
+          excludeTmpdirEnvVar: true,
+          excludeSlashTmp: true,
+        },
+      }
+    : { environments: [] }),
+  input: [{ type: "text", text: input.text }],
+});
+
+// ---- The version check. See docs/provider-runtimes.md, "What the checks prove". ----
+
+const failed = (control: string) =>
+  controlFailed({ name: "Codex CLI" }, control);
+/** A model address on a closed port: Codex builds its real request and can send it nowhere. */
+const unreachableModel = [
+  'model_provider="unreachable"',
+  'model_providers.unreachable={name="OpenAI",base_url="http://127.0.0.1:9/v1",wire_api="responses",supports_websockets=false,stream_max_retries=0,request_max_retries=0}',
+];
+/** docs/providers.md: sandboxed JavaScript, a clock, and asynchronous messages to the user. */
+const utilities = new Set([
+  "exec",
+  "wait",
+  "clock.curr_time",
+  "clock__curr_time",
+  "request_user_input_async",
+  "send_message_to_user_async",
+]);
+const object = z.record(z.string(), z.unknown());
+const tool: z.ZodType<{
+  type: string;
+  name?: string;
+  description?: string;
+  tools?: unknown[];
+}> = z.object({
+  type: z.string(),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  tools: z.array(z.unknown()).optional(),
+});
+const recordedRequest = z.object({
+  model: z.string(),
+  input: z.array(object),
+  tools: z.array(z.unknown()).nullish(),
+});
+
+/** Every tool a recorded model request declares, including those nested in the JavaScript cell. */
+export function declaredTools(request: unknown): string[] {
+  const { tools, input } = recordedRequest.parse(request);
+  const names: string[] = [];
+  const add = (value: unknown, namespace = "") => {
+    const entry = tool.parse(value);
+    if (entry.type === "namespace") {
+      const prefix = entry.name === "functions" ? "" : `${entry.name}.`;
+      for (const nested of entry.tools ?? []) add(nested, prefix);
+      return;
+    }
+    names.push(namespace + (entry.name ?? entry.type));
+    if (entry.name === "exec")
+      for (const [, name] of (entry.description ?? "").matchAll(
+        /^### `([^`]+)`/gm,
+      ))
+        names.push(name!);
+  };
+  for (const value of tools ?? []) add(value);
+  for (const item of input)
+    if (item.type === "additional_tools")
+      for (const value of z.array(z.unknown()).parse(item.tools)) add(value);
+  return names;
+}
+
+/** Model requests in Codex's rollout trace: plain JSON files, or framed records in zstd shards. */
+async function tracedRequests(root: string): Promise<unknown[]> {
+  const requests: unknown[] = [];
+  const accept = (json: string) => {
+    let value: unknown;
+    try {
+      value = JSON.parse(json);
+    } catch {
+      return; // Still being written, or not a JSON payload.
+    }
+    if (recordedRequest.safeParse(value).success) requests.push(value);
+  };
+  for (const entry of await readdir(root, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (!entry.isFile()) continue;
+    const file = join(entry.parentPath, entry.name);
+    if (entry.name.endsWith(".json")) accept(await readFile(file, "utf8"));
+    if (!entry.name.endsWith(".zst")) continue;
+    if (!("zstdDecompressSync" in zlib))
+      throw new DriverError(
+        "CLI_UPGRADE_REQUIRED",
+        "Checking this Codex CLI version needs Node.js 22.15 or newer on the host.",
+      );
+    let data: Buffer;
+    try {
+      // The shard is flushed but not finished while Codex runs.
+      data = zlib.zstdDecompressSync(await readFile(file), {
+        finishFlush: zlib.constants.ZSTD_e_continue,
+      });
+    } catch {
+      continue;
+    }
+    // Each record: u16 id length, u64 body length, id, body (little-endian).
+    for (let at = 0; at + 10 <= data.length;) {
+      const start = at + 10 + data.readUInt16LE(at);
+      const end = start + Number(data.readBigUInt64LE(at + 2));
+      if (end > data.length) break;
+      accept(data.toString("utf8", start, end));
+      at = end;
+    }
+  }
+  return requests;
+}
+
+const probeTool = {
+  name: "agenticdriver_check",
+  description: "Proposal-only tool used to check the inventory.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+};
+
+/**
+ * One app-server with one thread and turn per bundled model (tools mode needs only
+ * one). Returns each model's declared tools once every MCP inventory is as expected.
+ */
+async function inventory(input: {
+  binary: string;
+  directory: string;
+  env: NodeJS.ProcessEnv;
+  signal: AbortSignal;
+  mode: "text" | "tools" | "workspace";
+}): Promise<Map<string, string[]>> {
+  const directory = join(input.directory, input.mode),
+    trace = join(directory, "trace"),
+    cwd = join(directory, "cwd"),
+    home = join(directory, "home");
+  for (const path of [directory, trace, cwd, home])
+    await mkdir(path, { mode: 0o700 });
+  const found = new Map<string, string[]>();
+  const stop = new AbortController();
+  const finished = new DriverError("CHECK_FINISHED", "The check finished.");
+  const bridge =
+    input.mode === "tools"
+      ? await nativeMcpBridge({
+          directory: cwd,
+          tools: [probeTool],
+          interrupt() {},
+          fail: (error) => stop.abort(error),
+        })
+      : undefined;
+  const root = input.mode === "workspace" ? cwd : undefined;
+  let models: string[] | undefined,
+    inventoried = 0;
+  const threads = new Map<number, string>();
+  let send: (value: unknown) => void;
+  try {
+    const running = runProcess(
+      input.binary,
+      appServerArguments([
+        ...(root ? workspaceControls : restrictions),
+        ...unreachableModel,
+      ]),
+      {
+        cwd,
+        env: {
+          ...input.env,
+          CODEX_HOME: home,
+          CODEX_ROLLOUT_TRACE_ROOT: trace,
+        },
+        signal: AbortSignal.any([input.signal, stop.signal]),
+        retainOutput: false,
+        onStart(write) {
+          send = (value) => write(JSON.stringify(value) + "\n");
+          send({
+            id: 1,
+            method: "initialize",
+            params: {
+              clientInfo: { name: "agenticdriver_check", version: SDK_VERSION },
+              capabilities: { experimentalApi: true },
+            },
+          });
+        },
+        onLine(line) {
+          const message = object.parse(JSON.parse(line));
+          if (message.method !== undefined) {
+            if (message.id !== undefined)
+              throw failed(
+                `the app-server sent the request ${String(message.method).slice(0, 80)}`,
+              );
+            return;
+          }
+          if (message.error !== undefined)
+            throw failed("the app-server refused restricted mode's parameters");
+          const id = z.number().parse(message.id);
+          const result = object.parse(message.result);
+          if (id === 1) {
+            send({ method: "initialized" });
+            send({
+              id: 2,
+              method: "model/list",
+              params: { limit: 100, includeHidden: true },
+            });
+          } else if (id === 2) {
+            models = z
+              .array(z.object({ model: z.string().min(1).max(200) }))
+              .min(1)
+              .parse(result.data)
+              .map((entry) => entry.model)
+              .slice(0, bridge ? 1 : undefined);
+            models.forEach((model, index) => {
+              threads.set(10 + index, model);
+              send({
+                id: 10 + index,
+                method: "thread/start",
+                params: threadParams({
+                  model,
+                  cwd,
+                  root,
+                  config: bridge
+                    ? { [`mcp_servers.${bridge.name}`]: bridge.config }
+                    : {},
+                }),
+              });
+            });
+          } else if (threads.has(id)) {
+            const threadId = z.string().parse(object.parse(result.thread).id);
+            send({
+              id: 20_000 + id,
+              method: "mcpServerStatus/list",
+              params: { threadId, detail: "toolsAndAuthOnly" },
+            });
+            send({
+              id: 10_000 + id,
+              method: "turn/start",
+              params: turnParams({
+                threadId,
+                model: threads.get(id)!,
+                root,
+                text: "AgenticDriver version check.",
+              }),
+            });
+          } else if (id > 20_000) {
+            // The JavaScript cell can find MCP tools the request does not list, so the
+            // server inventory is read separately: nothing, or exactly the owned tool.
+            const servers = z
+              .array(
+                z.object({
+                  name: z.string(),
+                  tools: z.record(z.string(), z.unknown()),
+                }),
+              )
+              .parse(result.data)
+              .map((entry) => [entry.name, ...Object.keys(entry.tools)]);
+            if (
+              JSON.stringify(servers) !==
+              JSON.stringify(bridge ? [[bridge.name, probeTool.name]] : [])
+            )
+              throw failed(
+                bridge
+                  ? "the owned application tool was not the only MCP tool"
+                  : "an MCP server was present without application tools",
+              );
+            inventoried++;
+          }
+        },
+      },
+    );
+    const ended = running.then(
+      () => {
+        throw failed("the app-server exited during the check");
+      },
+      (error: unknown) => {
+        if (stop.signal.reason === finished) return;
+        throw error;
+      },
+    );
+    const observed = async () => {
+      while (
+        !models ||
+        inventoried < models.length ||
+        models.some((model) => !found.has(model))
+      ) {
+        await delay(100, undefined, { signal: stop.signal });
+        for (const request of await tracedRequests(trace)) {
+          const { model } = recordedRequest.parse(request);
+          found.set(model, [
+            ...(found.get(model) ?? []),
+            // The owned tool is proven by the MCP inventory; some models may also list it directly.
+            ...declaredTools(request).filter(
+              (name) => !bridge || !name.includes(bridge.name),
+            ),
+          ]);
+        }
+      }
+    };
+    try {
+      await Promise.race([observed(), ended]);
+    } finally {
+      stop.abort(finished);
+      await ended.catch(() => {});
+    }
+    return found;
+  } catch (error) {
+    if (input.signal.aborted)
+      throw failed("no tool inventory was recorded before the check timed out");
+    if (error instanceof DriverError) throw error;
+    throw failed("the app-server's protocol was not recognised");
+  } finally {
+    await bridge?.close();
+  }
+}
+
+export const codexRule: CliRule = {
+  name: "Codex CLI",
+  version: /^codex-cli (\d+\.\d+\.\d+)$/,
+  minimum: "0.157.0",
+  broken: [],
+  async prove(input) {
+    const [text, tools, workspace] = await Promise.all(
+      (["text", "tools", "workspace"] as const).map((mode) =>
+        inventory({ ...input, mode }),
+      ),
+    );
+    for (const [model, names] of workspace!) {
+      const native = names.some((name) => /^(exec_command|shell)/.test(name));
+      if (!native || !names.includes("apply_patch"))
+        throw failed(
+          `the control pass did not show the native tools of ${model}`,
+        );
+    }
+    for (const [model, names] of [...text!, ...tools!]) {
+      const extra = names.find((name) => !utilities.has(name));
+      if (extra)
+        throw failed(
+          `restricted mode advertised the tool ${extra.slice(0, 80)} to ${model}`,
+        );
+    }
+  },
+};

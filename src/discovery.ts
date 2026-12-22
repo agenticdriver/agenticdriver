@@ -11,7 +11,7 @@ import type {
 export interface DiscoveryOptions {
   /** Cached health and model inventory lifetime. Default: 30 seconds. */
   cacheTtlMs?: number;
-  /** Bounds a discovery probe, never a model run. Default: 5 seconds. */
+  /** Bounds a discovery probe, never a model run. Default: 15 seconds, enough for a new CLI version's first checks. */
   timeoutMs?: number;
   /** Minimum interval even for explicit refresh. Default: 1 second. */
   minRefreshMs?: number;
@@ -58,7 +58,7 @@ const messages: Record<
   ],
   CLI_UPGRADE_REQUIRED: [
     "unsupported",
-    "This CLI does not meet the adapter's qualified execution requirements. Check the supported runtime version and features.",
+    "This CLI version did not pass AgenticDriver's checks. Update it, or use the managed copy.",
   ],
   CLI_SESSION_PRESENT: [
     "unknown",
@@ -119,7 +119,7 @@ export class ProviderDiscovery {
   private readonly minimum: number;
   constructor(options: DiscoveryOptions = {}) {
     this.ttl = options.cacheTtlMs ?? 30_000;
-    this.timeout = options.timeoutMs ?? 5000;
+    this.timeout = options.timeoutMs ?? 15_000;
     this.minimum = options.minRefreshMs ?? 1000;
     for (const value of [this.ttl, this.timeout, this.minimum])
       if (!Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647)

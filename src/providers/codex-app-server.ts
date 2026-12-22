@@ -11,8 +11,17 @@ import type {
   ProviderConnectionMetadata,
 } from "../types.js";
 import type { CodexProviderOptions } from "./local-cli.js";
+import { checkedCli } from "./cli-check.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
 import { codexCliFailure } from "./codex-cli-errors.js";
+import {
+  appServerArguments,
+  codexRule,
+  restrictions,
+  threadParams,
+  turnParams,
+  workspaceControls,
+} from "./codex-controls.js";
 import { nativeMcpBridge } from "./native-mcp-bridge.js";
 import { cliVersion, codexAccount } from "./connection-metadata.js";
 import { codexHistory } from "./codex-history.js";
@@ -21,52 +30,6 @@ import {
   fileChangePaths,
   isCodexApprovalMethod,
 } from "./codex-workspace.js";
-
-// Pin the protocol whose environment and tool restrictions the native protocol qualification.
-const supportedVersion = "codex-cli 0.157.0";
-const restrictions = [
-  'model_provider="openai"',
-  'approval_policy="never"',
-  "agents.enabled=false",
-  "features.multi_agent=false",
-  "features.multi_agent_v2=false",
-  "features.shell_tool=false",
-  "features.unified_exec=false",
-  "features.hooks=false",
-  "features.plugins=false",
-  "features.apps=false",
-  "features.goals=false",
-  "features.view_image=false",
-  "features.sleep_tool=false",
-  "features.browser_use=false",
-  "features.computer_use=false",
-  "features.image_generation=false",
-  "features.remote_control=false",
-  "features.memories=false",
-  "features.memory_tool=false",
-  "features.skip_host_skill_discovery=true",
-  "tools.update_plan.enabled=false",
-  "tools.experimental_request_user_input.enabled=false",
-  'web_search="disabled"',
-  "project_doc_max_bytes=0",
-  'developer_instructions=""',
-];
-// Workspace mode: the native shell and file tools inside one granted folder, every
-// approval routed to the user reviewer. Everything else stays restricted.
-const workspaceControls = [
-  ...restrictions
-    .filter(
-      (value) =>
-        value !== 'approval_policy="never"' &&
-        value !== "features.shell_tool=false",
-    )
-    .concat([
-      'approval_policy="on-request"',
-      'approvals_reviewer="user"',
-      "features.request_permissions_tool=false",
-      "features.exec_permission_approvals=false",
-    ]),
-];
 
 const object = z.record(z.string(), z.unknown());
 const failure = (value: unknown) =>
@@ -129,77 +92,67 @@ async function inspectModels(
         ...(cursor ? { cursor } : {}),
       },
     });
-  await runProcess(
-    binary,
-    [
-      "app-server",
-      "--stdio",
-      "--strict-config",
-      ...restrictions.flatMap((value) => ["--config", value]),
-    ],
-    {
-      env,
-      cwd,
-      signal,
-      retainOutput: false,
-      onStart(write, close) {
-        send = (value) => write(JSON.stringify(value) + "\n");
-        end = close;
-        send({
-          id: requestId,
-          method: "initialize",
-          params: {
-            clientInfo: { name: "agenticdriver_catalog", version: SDK_VERSION },
-          },
-        });
-      },
-      onLine(line) {
-        const message = object.parse(JSON.parse(line));
-        if (message.method !== undefined) {
-          // Initialization may send status notices; it cannot request any authority.
-          if (typeof message.method !== "string" || message.id !== undefined)
-            throw policy();
-          if (message.method === "error")
-            throw failure(object.parse(message.params).error);
-          return;
-        }
-        if (result || message.id !== requestId) throw invalid();
-        if (requestId === 2) {
-          if (message.error === undefined)
-            account = codexAccount(message.result);
-          page();
-          return;
-        }
-        if (message.error !== undefined) throw failure(message.error);
-        if (requestId === 1) {
-          object.parse(message.result);
-          send({ method: "initialized" });
-          send({
-            id: ++requestId,
-            method: "account/read",
-            params: { refreshToken: false },
-          });
-          return;
-        }
-        const current = pageSchema.parse(message.result);
-        pages++;
-        for (const item of current.data) models.add(item.model);
-        if (current.nextCursor && cursors.has(current.nextCursor))
-          throw invalid();
-        if (!current.nextCursor || models.size >= 1000 || pages >= 20) {
-          result = {
-            account,
-            models: [...models].slice(0, 1000),
-            complete: !current.nextCursor && models.size <= 1000,
-          };
-          end();
-        } else {
-          cursors.add(current.nextCursor);
-          page(current.nextCursor);
-        }
-      },
+  await runProcess(binary, appServerArguments(restrictions), {
+    env,
+    cwd,
+    signal,
+    retainOutput: false,
+    onStart(write, close) {
+      send = (value) => write(JSON.stringify(value) + "\n");
+      end = close;
+      send({
+        id: requestId,
+        method: "initialize",
+        params: {
+          clientInfo: { name: "agenticdriver_catalog", version: SDK_VERSION },
+        },
+      });
     },
-  );
+    onLine(line) {
+      const message = object.parse(JSON.parse(line));
+      if (message.method !== undefined) {
+        // Initialization may send status notices; it cannot request any authority.
+        if (typeof message.method !== "string" || message.id !== undefined)
+          throw policy();
+        if (message.method === "error")
+          throw failure(object.parse(message.params).error);
+        return;
+      }
+      if (result || message.id !== requestId) throw invalid();
+      if (requestId === 2) {
+        if (message.error === undefined) account = codexAccount(message.result);
+        page();
+        return;
+      }
+      if (message.error !== undefined) throw failure(message.error);
+      if (requestId === 1) {
+        object.parse(message.result);
+        send({ method: "initialized" });
+        send({
+          id: ++requestId,
+          method: "account/read",
+          params: { refreshToken: false },
+        });
+        return;
+      }
+      const current = pageSchema.parse(message.result);
+      pages++;
+      for (const item of current.data) models.add(item.model);
+      if (current.nextCursor && cursors.has(current.nextCursor))
+        throw invalid();
+      if (!current.nextCursor || models.size >= 1000 || pages >= 20) {
+        result = {
+          account,
+          models: [...models].slice(0, 1000),
+          complete: !current.nextCursor && models.size <= 1000,
+        };
+        end();
+      } else {
+        cursors.add(current.nextCursor);
+        page(current.nextCursor);
+      }
+    },
+  });
   if (!result) throw invalid();
   return result;
 }
@@ -223,24 +176,6 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
     env.CODEX_HOME ?? join(homedir(), ".codex"),
     "auth.json",
   );
-  const check = async (
-    signal: AbortSignal,
-    cwd?: string,
-    observed?: (output: string) => void,
-  ) => {
-    const version = await runProcess(binary, ["--version"], {
-      env,
-      cwd,
-      signal,
-    });
-    observed?.(version);
-    if (version.trim() !== supportedVersion)
-      throw new DriverError(
-        "CLI_UPGRADE_REQUIRED",
-        "This adapter requires the qualified Codex CLI 0.157.0 app-server protocol. Other versions must pass native isolation checks before use.",
-      );
-  };
-  let checked: Promise<void> | undefined;
   return {
     usageSource: "cli-report",
     info: {
@@ -272,11 +207,13 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
       };
       const cwd = await mkdtemp(join(tmpdir(), "agenticdriver-inspect-"));
       try {
-        await check(signal, cwd, (output) => {
-          connection.runtime = cliVersion("codex", output);
-        });
+        connection.runtime = cliVersion(
+          "codex",
+          await runProcess(binary, ["--version"], { env, cwd, signal }),
+        );
+        const { path } = await checkedCli(codexRule, binary, signal);
         let code: number | null = null;
-        await runProcess(binary, ["login", "status"], {
+        await runProcess(path, ["login", "status"], {
           env,
           cwd,
           signal,
@@ -290,7 +227,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
         };
         if (code !== 0) return { code: "CLI_AUTH_REQUIRED", connection };
         try {
-          const catalog = await inspectModels(binary, env, cwd, signal);
+          const catalog = await inspectModels(path, env, cwd, signal);
           if (catalog.account) connection.account = catalog.account;
           if (connection.account.status === "signed-out")
             return { code: "CLI_AUTH_REQUIRED", connection };
@@ -341,10 +278,12 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
         NonNullable<ReturnType<typeof fileChangePaths>>
       >();
       context.signal.throwIfAborted();
-      await (checked ??= check(AbortSignal.timeout(10_000)).catch((error) => {
-        checked = undefined;
-        throw error;
-      }));
+      // Resolved once: this run keeps the version it starts with.
+      const { path: executable } = await checkedCli(
+        codexRule,
+        binary,
+        context.signal,
+      );
       context.signal.throwIfAborted();
       const cwd = await mkdtemp(join(tmpdir(), "agenticdriver-"));
       let result: ProviderTurn | undefined;
@@ -370,35 +309,19 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
         ),
       ].join("\n\n");
       const startTurn = () =>
-        rpc(4, "turn/start", {
-          threadId,
-          model: request.model,
-          ...(options.reasoningEffort
-            ? { effort: options.reasoningEffort }
-            : {}),
-          // An omitted environment selects the default one, which carries the native tools.
-          ...(root
-            ? {
-                approvalPolicy: "on-request",
-                approvalsReviewer: "user",
-                sandboxPolicy: {
-                  type: "workspaceWrite",
-                  writableRoots: [root],
-                  networkAccess: false,
-                  excludeTmpdirEnvVar: true,
-                  excludeSlashTmp: true,
-                },
-              }
-            : { environments: [] }),
-          input: [
-            {
-              type: "text",
-              text: toolsEnabled
-                ? codexHistory(request, bridge?.name).input
-                : prompt,
-            },
-          ],
-        });
+        rpc(
+          4,
+          "turn/start",
+          turnParams({
+            threadId,
+            model: request.model,
+            root,
+            effort: options.reasoningEffort,
+            text: toolsEnabled
+              ? codexHistory(request, bridge?.name).input
+              : prompt,
+          }),
+        );
       let bootstrapRetry = false;
       try {
         if (request.tools.length)
@@ -414,15 +337,8 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
         for (;;) {
           try {
             await runProcess(
-              binary,
-              [
-                "app-server",
-                "--stdio",
-                "--strict-config",
-                ...(root ? workspaceControls : restrictions).flatMap(
-                  (value) => ["--config", value],
-                ),
-              ],
+              executable,
+              appServerArguments(root ? workspaceControls : restrictions),
               {
                 cwd,
                 env,
@@ -560,27 +476,16 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                         if (Object.hasOwn(servers, bridge.name)) throw policy();
                         overrides[`mcp_servers.${bridge.name}`] = bridge.config;
                       }
-                      rpc(3, "thread/start", {
-                        model: request.model,
-                        allowProviderModelFallback: false,
-                        ...(root
-                          ? {
-                              cwd: root,
-                              approvalPolicy: "on-request",
-                              approvalsReviewer: "user",
-                              sandbox: "workspace-write",
-                            }
-                          : {
-                              cwd,
-                              approvalPolicy: "never",
-                              sandbox: "read-only",
-                              environments: [],
-                            }),
-                        ephemeral: true,
-                        selectedCapabilityRoots: [],
-                        dynamicTools: [],
-                        config: overrides,
-                      });
+                      rpc(
+                        3,
+                        "thread/start",
+                        threadParams({
+                          model: request.model,
+                          cwd,
+                          root,
+                          config: overrides,
+                        }),
+                      );
                     } else if (phase === 3) {
                       threadId = z
                         .string()

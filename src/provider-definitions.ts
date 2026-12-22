@@ -38,7 +38,7 @@ const definitions: ProviderDefinition[] = [
     description: "Connect an existing official Codex CLI account.",
     methods: [existingSession],
     requirements:
-      "Install the qualified Codex CLI 0.157.0 on this host and complete its official sign-in first. Select its executable and account directory under Advanced settings when needed. Other versions require adapter qualification.",
+      "Use the managed Codex copy, or a Codex CLI installed on this host (0.157.0 or newer) that passes AgenticDriver's version checks. Complete its official sign-in first. Select its executable and account directory under Advanced settings when needed.",
     docsUrl: "https://developers.openai.com/codex/cli/",
   },
   {
@@ -50,7 +50,7 @@ const definitions: ProviderDefinition[] = [
       "Connect Claude Code with an existing sign-in or explicit API billing.",
     methods: [existingSession, ...apiMethods],
     requirements:
-      "Install the qualified Claude Code 2.1.282 runtime and the optional @anthropic-ai/claude-agent-sdk@0.3.282 peer on this host. Choose an existing sign-in or a separate API-key connection; saving does not test a model. Account discovery is qualified against 2.1.282; a model listing is not a live execution test. Subscription use in third-party products is subject to the provider's supported integration terms.",
+      "Use the managed Claude Code copy, or one installed on this host (2.1.282 or newer) that passes AgenticDriver's version checks, with the optional @anthropic-ai/claude-agent-sdk@0.3.282 peer. Choose an existing sign-in or a separate API-key connection; saving does not test a model, and a model listing is not a live execution test. Subscription use in third-party products is subject to the provider's supported integration terms.",
     docsUrl: "https://code.claude.com/docs/en/agent-sdk/overview",
   },
   {
@@ -146,7 +146,7 @@ export function providerDefinitions(
     const codex = result.find((p) => p.kind === "codex")!;
     codex.description = "Connect an official Codex CLI account on this host.";
     codex.requirements =
-      "Requires the qualified Codex CLI 0.157.0 executable on this Linux x64 host. Device sign-in creates a separate private profile; existing accounts stay unchanged. Your ChatGPT account must allow device-code sign-in.";
+      "Uses the managed Codex copy, or a Codex CLI on this Linux x64 host that passes AgenticDriver's version checks. Device sign-in creates a separate private profile; existing accounts stay unchanged. Your ChatGPT account must allow device-code sign-in.";
     codex.methods.unshift({
       id: "codex-device",
       label: "Sign in with ChatGPT",

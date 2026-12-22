@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Transform } from "node:stream";
@@ -16,18 +16,21 @@ import type {
   ProviderTurn,
   Usage,
 } from "../types.js";
-import { claudeApiEnvironment } from "./claude-api-environment.js";
+import {
+  claudeApiEnvironment,
+  withoutUpdater,
+} from "./claude-api-environment.js";
 import { claudeCliFailure } from "./claude-cli-errors.js";
+import { checkedCli, controlFailed, type CliRule } from "./cli-check.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
 import { claudeAccount, cliVersion } from "./connection-metadata.js";
 import type { ApiProviderOptions } from "./http.js";
 import type { CliProviderOptions } from "./local-cli.js";
 import { nativeMcpBridge } from "./native-mcp-bridge.js";
 
-/** The Agent SDK release paired with, and qualified against, the pinned binary. */
+/** Exact-pinned; each binary version must prove itself against it (`claudeRule`). */
 const AGENT_SDK = "@anthropic-ai/claude-agent-sdk";
 const AGENT_SDK_VERSION = "0.3.282";
-const BINARY_VERSION = "2.1.282 (Claude Code)";
 
 type Bridge = Awaited<ReturnType<typeof nativeMcpBridge>>;
 type Message = Record<string, unknown>;
@@ -36,7 +39,7 @@ interface AgentQuery extends AsyncIterable<Message> {
   initializationResult(): Promise<{ models?: unknown }>;
   mcpServerStatus(): Promise<{ name: string; status: string }[]>;
   getContextUsage(options: { detail: "full" }): Promise<{
-    categories?: { name: string }[];
+    categories?: { name: string; id?: string }[];
     mcpTools?: { name: string }[];
     memoryFiles?: unknown[];
     systemTools?: unknown[];
@@ -111,39 +114,11 @@ export function claudeCode(
   if (options.accountDirectory && !isAbsolute(options.accountDirectory))
     throw new Error("The CLI account directory must be absolute.");
   const binary = options.binary ?? "claude";
-  const env = cliEnvironment();
+  const env: NodeJS.ProcessEnv = { ...cliEnvironment(), ...withoutUpdater };
   if (options.accountDirectory)
     env.CLAUDE_CONFIG_DIR = options.accountDirectory;
-  const checkVersion = async (
-    signal: AbortSignal,
-    cwd: string | undefined,
-    runtimeEnv: NodeJS.ProcessEnv,
-  ) => {
-    const version = await runProcess(binary, ["--version"], {
-      env: apiMode
-        ? { ...runtimeEnv, ANTHROPIC_API_KEY: undefined }
-        : runtimeEnv,
-      cwd,
-      signal,
-    });
-    if (version.trim() !== BINARY_VERSION)
-      throw new DriverError(
-        "CLI_UPGRADE_REQUIRED",
-        "Claude Code runs require the qualified 2.1.282 binary.",
-      );
-    return version;
-  };
-  let checked: Promise<unknown> | undefined;
-  const preflight = () =>
-    (checked ??= checkVersion(
-      AbortSignal.timeout(10_000),
-      undefined,
-      env,
-    ).catch((error) => {
-      checked = undefined;
-      throw error;
-    }));
   const authStatus = async (
+    executable: string,
     cwd: string,
     runtimeEnv: NodeJS.ProcessEnv,
     signal: AbortSignal,
@@ -151,7 +126,7 @@ export function claudeCode(
     let exitCode: number | null = null;
     // Parse only allowlisted display fields; discard raw output and paths.
     const output = await runProcess(
-      binary,
+      executable,
       [...(apiMode ? ["--bare"] : []), "auth", "status", "--json"],
       {
         env: runtimeEnv,
@@ -195,9 +170,19 @@ export function claudeCode(
           : env;
         connection.runtime = cliVersion(
           "claude-code",
-          await checkVersion(signal, cwd, runtimeEnv),
+          await runProcess(binary, ["--version"], {
+            env: { ...runtimeEnv, ANTHROPIC_API_KEY: undefined },
+            cwd,
+            signal,
+          }),
         );
-        const { account, signedIn } = await authStatus(cwd, runtimeEnv, signal);
+        const { path } = await checkedCli(claudeRule, binary, signal);
+        const { account, signedIn } = await authStatus(
+          path,
+          cwd,
+          runtimeEnv,
+          signal,
+        );
         if (
           apiMode &&
           (account.status !== "signed-in" || account.method !== "api_key")
@@ -206,7 +191,7 @@ export function claudeCode(
         connection.account = account;
         if (!signedIn) return { code: "CLI_AUTH_REQUIRED", connection };
         const catalog = await claudeCatalog(await agentSdk(), {
-          binary,
+          binary: path,
           env: runtimeEnv,
           cwd,
           apiMode,
@@ -236,8 +221,6 @@ export function claudeCode(
           "CLI text adapters do not expose application tools.",
         );
       context.signal.throwIfAborted();
-      if (!apiMode) await preflight();
-      context.signal.throwIfAborted();
       const cwd = await mkdtemp(join(tmpdir(), "agenticdriver-"));
       let bridge: Bridge | undefined;
       let run: Session | undefined;
@@ -245,13 +228,19 @@ export function claudeCode(
         const runtimeEnv = apiMode
           ? await claudeApiEnvironment(options.apiKey!, cwd, context.signal)
           : env;
+        // Resolved once: this run keeps the version it starts with.
+        const { path: executable } = await checkedCli(
+          claudeRule,
+          binary,
+          context.signal,
+        );
         if (apiMode) {
-          await checkVersion(
-            AbortSignal.any([context.signal, AbortSignal.timeout(10_000)]),
+          const { account } = await authStatus(
+            executable,
             cwd,
             runtimeEnv,
+            context.signal,
           );
-          const { account } = await authStatus(cwd, runtimeEnv, context.signal);
           if (account.status !== "signed-in" || account.method !== "api_key")
             throw new DriverError(
               "AUTH_REQUIRED",
@@ -269,7 +258,7 @@ export function claudeCode(
             fail: (error) => run?.stop(error),
           });
         run = startSession(sdk, {
-          binary,
+          binary: executable,
           env: runtimeEnv,
           cwd,
           apiMode,
@@ -352,9 +341,11 @@ function startSession(
     apiMode: boolean;
     model?: string;
     bridge?: Bridge;
+    /** The version check's control pass: a session in which forbidden features appear. */
+    unrestricted?: boolean;
   },
 ) {
-  const { bridge, apiMode } = settings;
+  const { bridge, apiMode, unrestricted } = settings;
   const abortController = new AbortController();
   let child: ChildProcess | undefined;
   let failure: DriverError | undefined;
@@ -414,7 +405,7 @@ function startSession(
       },
       abortController,
       ...(settings.model === undefined ? {} : { model: settings.model }),
-      tools: [],
+      tools: unrestricted ? ["Read"] : [],
       allowedTools,
       mcpServers: bridge
         ? {
@@ -427,7 +418,7 @@ function startSession(
           }
         : {},
       strictMcpConfig: true,
-      settingSources: [],
+      settingSources: unrestricted ? ["project"] : [],
       settings: {
         disableAllHooks: true,
         autoMemoryEnabled: false,
@@ -439,12 +430,14 @@ function startSession(
       permissionPrompts: "none",
       includePartialMessages: true,
       // Flags with no SDK option; the exact pin keeps their passthrough deterministic.
-      extraArgs: {
-        restricted: null,
-        "disable-slash-commands": null,
-        ...(bridge ? { "no-chrome": null } : { "safe-mode": null }),
-        ...(apiMode ? { bare: null } : {}),
-      },
+      extraArgs: unrestricted
+        ? { "no-chrome": null }
+        : {
+            restricted: null,
+            "disable-slash-commands": null,
+            ...(bridge ? { "no-chrome": null } : { "safe-mode": null }),
+            ...(apiMode ? { bare: null } : {}),
+          },
       spawnClaudeCodeProcess(spawnOptions: {
         command: string;
         args: string[];
@@ -458,7 +451,7 @@ function startSession(
           env: spawnOptions.env,
           shell: false,
           detached: process.platform !== "win32",
-          stdio: ["pipe", "pipe", "ignore"],
+          stdio: ["pipe", "pipe", "pipe"],
           windowsHide: true,
         });
         child = process_;
@@ -475,6 +468,20 @@ function startSession(
           // Reap descendants that outlive the parent, as runProcess() does.
           terminate("SIGKILL");
           exit();
+        });
+        // Read privately and only for the startup refusal of an outdated binary.
+        let diagnostic = "";
+        process_.stderr!.on("data", (chunk: Buffer) => {
+          if (diagnostic.length < 65_536) diagnostic += chunk.toString("utf8");
+          if (
+            /your version of Claude Code \([\d.]+\) needs an update\./.test(
+              diagnostic,
+            )
+          )
+            failure ??= new DriverError(
+              "CLI_UPGRADE_REQUIRED",
+              "This Claude Code version is too old for the service. Update it, or use the managed copy.",
+            );
         });
         let bytes = 0;
         const stdout = new Transform({
@@ -549,6 +556,15 @@ async function provenInventory(
   bridge: Bridge | undefined,
   signal: AbortSignal,
 ) {
+  if ((await inventory(query, bridge, signal)).length) policyViolation();
+}
+
+/** The restricted controls that do not hold for a session, by name. */
+async function inventory(
+  query: AgentQuery,
+  bridge: Bridge | undefined,
+  signal: AbortSignal,
+): Promise<string[]> {
   await query.initializationResult();
   let servers = await query.mcpServerStatus();
   // An owned stdio server may still be starting; wait (bounded) until none is pending.
@@ -556,31 +572,114 @@ async function provenInventory(
     await delay(100, undefined, { signal });
     servers = await query.mcpServerStatus();
   }
+  const broken: string[] = [];
   const expectedServers = bridge ? [bridge.name] : [];
   if (
     JSON.stringify(servers.map((s) => s.name)) !==
       JSON.stringify(expectedServers) ||
     servers.some((s) => s.status !== "connected")
   )
-    policyViolation();
+    broken.push("MCP servers");
   const usage = await query.getContextUsage({ detail: "full" });
   const expectedTools = bridge
     ? bridge.config.enabled_tools.map((tool) => `mcp__${bridge.name}__${tool}`)
     : [];
-  // 2.1.282 omits the per-tool list; its "System tools" category is the signal.
+  // The per-tool list can be omitted; the "System tools" category is the signal.
   if (
     !Array.isArray(usage.categories) ||
-    usage.categories.some((c) => c.name === "System tools") ||
+    usage.categories.some(
+      (c) => c.name === "System tools" || c.id === "system_tools",
+    ) ||
     usage.systemTools?.length ||
-    usage.deferredBuiltinTools?.length ||
-    usage.memoryFiles?.length ||
+    usage.deferredBuiltinTools?.length
+  )
+    broken.push("built-in tools");
+  if (usage.memoryFiles?.length) broken.push("memory files");
+  if (
     !Array.isArray(usage.mcpTools) ||
     JSON.stringify(usage.mcpTools.map((t) => t.name).sort()) !==
       JSON.stringify([...expectedTools].sort())
   )
-    policyViolation();
-  if ((await query.supportedCommands()).length) policyViolation();
+    broken.push("MCP tools");
+  if ((await query.supportedCommands()).length) broken.push("slash commands");
+  return broken;
 }
+
+/** See docs/provider-runtimes.md, "What the checks prove". */
+export const claudeRule: CliRule = {
+  name: "Claude Code",
+  version: /^(\d+\.\d+\.\d+) \(Claude Code\)$/,
+  minimum: "2.1.282",
+  broken: [],
+  async prove({ binary, directory, env, signal }) {
+    const sdk = await agentSdk();
+    const observe = async (mode: "text" | "tools" | "control") => {
+      const cwd = join(directory, mode);
+      await mkdir(cwd, { mode: 0o700 });
+      // Each session has its own profile, so parallel first starts cannot collide.
+      const profile = join(directory, `${mode}-profile`);
+      await mkdir(profile, { mode: 0o700 });
+      if (mode === "control")
+        await writeFile(join(cwd, "CLAUDE.md"), "Control memory file.\n");
+      const bridge =
+        mode === "tools"
+          ? await nativeMcpBridge({
+              directory: cwd,
+              tools: [
+                {
+                  name: "agenticdriver_check",
+                  description:
+                    "Proposal-only tool used to check the inventory.",
+                  inputSchema: { type: "object", properties: {} },
+                },
+              ],
+              interrupt() {},
+              fail() {},
+            })
+          : undefined;
+      const session = startSession(sdk, {
+        binary,
+        env: { ...env, ...withoutUpdater, CLAUDE_CONFIG_DIR: profile },
+        cwd,
+        apiMode: false,
+        bridge,
+        unrestricted: mode === "control",
+      });
+      const stop = () => session.stop();
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        return await inventory(session.query, bridge, signal);
+      } catch {
+        throw controlFailed(
+          claudeRule,
+          signal.aborted
+            ? "the Agent SDK session did not answer in time"
+            : `the Agent SDK ${AGENT_SDK_VERSION} session failed to start`,
+        );
+      } finally {
+        signal.removeEventListener("abort", stop);
+        session.stop();
+        await session.exited;
+        await bridge?.close();
+      }
+    };
+    const [text, tools, control] = await Promise.all(
+      (["text", "tools", "control"] as const).map(observe),
+    );
+    for (const expected of ["built-in tools", "memory files", "slash commands"])
+      if (!control!.includes(expected))
+        throw controlFailed(
+          claudeRule,
+          `the control pass did not show ${expected}`,
+        );
+    const broken = [...text!, ...tools!];
+    if (broken.length)
+      throw controlFailed(
+        claudeRule,
+        `restricted mode reported unexpected ${[...new Set(broken)].join(", ")}`,
+      );
+  },
+};
 
 const modelId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/\[\]-]{0,199}$/);
 const catalogSchema = z

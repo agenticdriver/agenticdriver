@@ -43,5 +43,14 @@ export function codexCliFailure(input: unknown): DriverError | undefined {
       "UNSUPPORTED_MODEL",
       "Codex CLI cannot access the explicitly selected model. Choose an available model explicitly.",
     );
+  if (
+    /^[^\n]{0,120}The '[^'\n]{1,200}' model requires a newer version of Codex\./.test(
+      message,
+    )
+  )
+    return new DriverError(
+      "CLI_UPGRADE_REQUIRED",
+      "The selected model needs a newer Codex CLI. Update it, or use the managed copy.",
+    );
   return undefined;
 }

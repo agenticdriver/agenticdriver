@@ -11,7 +11,8 @@ import type {
   Usage,
 } from "../types.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
-import type { AcpRegistryEntry } from "./acp-registry.js";
+import { controlFailed, type CliRule } from "./cli-check.js";
+import { acpEntry, type AcpRegistryEntry } from "./acp-registry.js";
 import {
   antigravityRestrictedRun,
   antigravitySignInSandbox,
@@ -556,6 +557,41 @@ export function acpHandshake(
     (rpc) => acpInitialize(rpc, entry),
   );
 }
+
+/**
+ * The managed copy's check (docs/provider-runtimes.md): the version and `initialize`,
+ * inside the sandbox that hides the keyring. The adapter's own exact pin stays until its
+ * real gate passes on a newer version.
+ */
+export const antigravityRule: CliRule = {
+  name: "Antigravity",
+  version: /^(\d+\.\d+\.\d+)$/,
+  minimum: acpEntry("antigravity").version,
+  broken: [],
+  sandbox: antigravitySignInSandbox,
+  async prove({ binary, version, directory, env, signal }) {
+    const entry = { ...acpEntry("antigravity"), version };
+    const sandbox = await antigravitySignInSandbox(binary, directory);
+    try {
+      await acpHandshake(
+        {
+          command: sandbox.command,
+          args: acpArguments(entry, sandbox, directory),
+          env: { ...env, ...entry.fixedEnvironment, GEMINI_HOME: directory },
+        },
+        entry,
+        signal,
+      );
+    } catch {
+      throw controlFailed(
+        antigravityRule,
+        "ACP initialize did not return protocol version 1 and this version",
+      );
+    } finally {
+      await sandbox.close();
+    }
+  },
+};
 
 const configOptions = z
   .array(

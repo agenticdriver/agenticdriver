@@ -29,7 +29,7 @@ const messages: Record<string, string> = {
   CLI_UNAVAILABLE:
     "The selected native executable could not be started on this host.",
   CLI_UPGRADE_REQUIRED:
-    "Select the qualified Codex CLI 0.157.0 executable on this host.",
+    "This host's Codex CLI did not pass its version checks. Install or update the managed copy and select it.",
   CONFIG_CONFLICT:
     "Host settings changed during sign-in. Refresh and start a new attempt.",
   CONFIG_BUSY:

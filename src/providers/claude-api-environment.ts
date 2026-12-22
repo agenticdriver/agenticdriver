@@ -4,6 +4,12 @@ import { abortable, DriverError } from "../errors.js";
 import { cliEnvironment } from "./cli-process.js";
 import type { ApiProviderOptions } from "./http.js";
 
+/** Only AgenticDriver replaces a managed copy; a machine copy keeps its own owner. */
+export const withoutUpdater = {
+  DISABLE_UPDATES: "1",
+  DISABLE_AUTOUPDATER: "1",
+};
+
 /** One explicit credential, scoped to an operation's fresh private native home. */
 export async function claudeApiEnvironment(
   credential: ApiProviderOptions["apiKey"],
@@ -52,6 +58,7 @@ export async function claudeApiEnvironment(
     XDG_CONFIG_HOME: join(home, "config"),
     XDG_DATA_HOME: join(home, "data"),
     XDG_CACHE_HOME: join(home, "cache"),
+    ...withoutUpdater,
     CLAUDE_CONFIG_DIR: config,
     CLAUDE_CODE_SIMPLE: "1",
     ANTHROPIC_API_KEY: key,

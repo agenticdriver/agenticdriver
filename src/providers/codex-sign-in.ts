@@ -4,7 +4,9 @@ import { z } from "zod";
 import { DriverError } from "../errors.js";
 import { SDK_VERSION } from "../sdk-version.js";
 import type { SetupMethod } from "../setup-types.js";
+import { checkedCli } from "./cli-check.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
+import { codexRule } from "./codex-controls.js";
 
 export interface NativeSignInAccount {
   email: string | null;
@@ -57,17 +59,11 @@ export async function codexDeviceSignIn(options: {
     );
   const env = cliEnvironment();
   env.CODEX_HOME = directory;
-  const binary = options.binary ?? "codex";
-  const version = await runProcess(binary, ["--version"], {
-    env,
-    cwd: directory,
-    signal: options.signal,
-  });
-  if (version.trim() !== "codex-cli 0.157.0")
-    fail(
-      "CLI_UPGRADE_REQUIRED",
-      "This sign-in method requires the qualified Codex CLI 0.157.0 executable.",
-    );
+  const { path: binary } = await checkedCli(
+    codexRule,
+    options.binary ?? "codex",
+    options.signal,
+  );
 
   let send: (value: unknown) => void, end: () => void;
   let expected = 1,
