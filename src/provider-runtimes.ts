@@ -420,6 +420,12 @@ export async function providerRuntimes(options: {
       platform: "linux-x64",
       automaticUpdates: true,
     };
+    // Read before the store: a finished attempt must never appear beside older state.
+    const recorded = attempts.get(kind),
+      attempt = recorded && {
+        ...structuredClone(recorded.public),
+        canCancel: running(recorded) && recorded.owner === caller,
+      };
     try {
       const { previous, latest, checkedAt, automaticUpdates } =
         await readState(kind);
@@ -444,12 +450,7 @@ export async function providerRuntimes(options: {
           : "RUNTIME_STORE_UNSAFE";
       info.error = { code, message: messages[code]! };
     }
-    const attempt = attempts.get(kind);
-    if (attempt)
-      info.attempt = {
-        ...structuredClone(attempt.public),
-        canCancel: running(attempt) && attempt.owner === caller,
-      };
+    if (attempt) info.attempt = attempt;
     return { version: 2, runtimes: [info] };
   }
 
