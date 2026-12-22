@@ -39,27 +39,31 @@ type Error struct {
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 type Request struct {
-	Session              *SessionHandle              `json:"session,omitempty"`
-	ApplicationTools     []ApplicationToolDefinition `json:"applicationTools,omitempty"`
-	Approvals            *ApprovalPolicy             `json:"approvals,omitempty"`
-	Workspace            string                      `json:"workspace,omitempty"`
-	Retrieval            *RetrievalRequest           `json:"retrieval,omitempty"`
-	Attachments          []ContextInput              `json:"attachments,omitempty"`
-	OutputArtifact       *ArtifactRequest            `json:"outputArtifact,omitempty"`
-	Provider             string                      `json:"provider"`
-	Model                string                      `json:"model"`
-	Input                string                      `json:"input"`
-	IdempotencyKey       string                      `json:"idempotencyKey,omitempty"`
-	Retry                *RetryPolicy                `json:"retry,omitempty"`
-	Instructions         string                      `json:"instructions,omitempty"`
-	History              []Message                   `json:"history,omitempty"`
-	Tools                []string                    `json:"tools,omitempty"`
-	RequiredCapabilities []string                    `json:"requiredCapabilities,omitempty"`
-	MaxSteps             int                         `json:"maxSteps,omitempty"`
-	MaxOutputTokens      int                         `json:"maxOutputTokens,omitempty"`
-	IdleTimeoutMs        int                         `json:"idleTimeoutMs,omitempty"`
-	OutputSchema         map[string]any              `json:"outputSchema,omitempty"`
-	Metadata             map[string]string           `json:"metadata,omitempty"`
+	Session          *SessionHandle              `json:"session,omitempty"`
+	ApplicationTools []ApplicationToolDefinition `json:"applicationTools,omitempty"`
+	Approvals        *ApprovalPolicy             `json:"approvals,omitempty"`
+	// Mode is "restricted" (the default) or "sandboxed", in which the agent uses its own
+	// tools in an OS sandbox on the host.
+	Mode string `json:"mode,omitempty"`
+	// Workspace is for sandboxed runs only: a host-configured folder id, never a path.
+	Workspace            string            `json:"workspace,omitempty"`
+	Retrieval            *RetrievalRequest `json:"retrieval,omitempty"`
+	Attachments          []ContextInput    `json:"attachments,omitempty"`
+	OutputArtifact       *ArtifactRequest  `json:"outputArtifact,omitempty"`
+	Provider             string            `json:"provider"`
+	Model                string            `json:"model"`
+	Input                string            `json:"input"`
+	IdempotencyKey       string            `json:"idempotencyKey,omitempty"`
+	Retry                *RetryPolicy      `json:"retry,omitempty"`
+	Instructions         string            `json:"instructions,omitempty"`
+	History              []Message         `json:"history,omitempty"`
+	Tools                []string          `json:"tools,omitempty"`
+	RequiredCapabilities []string          `json:"requiredCapabilities,omitempty"`
+	MaxSteps             int               `json:"maxSteps,omitempty"`
+	MaxOutputTokens      int               `json:"maxOutputTokens,omitempty"`
+	IdleTimeoutMs        int               `json:"idleTimeoutMs,omitempty"`
+	OutputSchema         map[string]any    `json:"outputSchema,omitempty"`
+	Metadata             map[string]string `json:"metadata,omitempty"`
 }
 type RetryPolicy struct {
 	MaxAttempts int  `json:"maxAttempts"`
@@ -79,18 +83,19 @@ type Usage struct {
 	APIEquivalentCostUSD *float64 `json:"apiEquivalentCostUsd,omitempty"`
 }
 type Result struct {
-	Session      *SessionInfo      `json:"session,omitempty"`
-	Retrieval    *RetrievalResult  `json:"retrieval,omitempty"`
-	Sources      []ContextManifest `json:"sources,omitempty"`
-	Artifacts    []DraftArtifact   `json:"artifacts,omitempty"`
-	RunID        string            `json:"runId"`
-	Provider     string            `json:"provider"`
-	Model        string            `json:"model"`
-	Text         string            `json:"text"`
-	Output       json.RawMessage   `json:"output,omitempty"`
-	Usage        Usage             `json:"usage"`
-	Steps        int               `json:"steps"`
-	FinishReason string            `json:"finishReason"`
+	Session          *SessionInfo      `json:"session,omitempty"`
+	Retrieval        *RetrievalResult  `json:"retrieval,omitempty"`
+	Sources          []ContextManifest `json:"sources,omitempty"`
+	Artifacts        []DraftArtifact   `json:"artifacts,omitempty"`
+	OmittedArtifacts *OmittedArtifacts `json:"omittedArtifacts,omitempty"`
+	RunID            string            `json:"runId"`
+	Provider         string            `json:"provider"`
+	Model            string            `json:"model"`
+	Text             string            `json:"text"`
+	Output           json.RawMessage   `json:"output,omitempty"`
+	Usage            Usage             `json:"usage"`
+	Steps            int               `json:"steps"`
+	FinishReason     string            `json:"finishReason"`
 }
 type Provider struct {
 	InputMediaTypes map[string][]string        `json:"inputMediaTypes,omitempty"`

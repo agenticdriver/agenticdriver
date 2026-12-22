@@ -50,15 +50,27 @@ type ArtifactRequest struct {
 	Name      string `json:"name"`
 	MediaType string `json:"mediaType"`
 }
+
+// DraftArtifact is the requested artifact or a file a sandboxed run made. A file is named by
+// its path in the run's folder; check it before using it as a path.
 type DraftArtifact struct {
 	ArtifactRequest
-	ID        string   `json:"id"`
-	Status    string   `json:"status"`
-	Content   string   `json:"content"`
+	ID      string `json:"id"`
+	Status  string `json:"status"`
+	Content string `json:"content"`
+	// Encoding is "base64" when Content is not the text itself.
+	Encoding  string   `json:"encoding,omitempty"`
 	SHA256    string   `json:"sha256"`
 	SourceIDs []string `json:"sourceIds"`
 }
 
+// OmittedArtifacts counts files a sandboxed run made that did not fit the limits.
+type OmittedArtifacts struct {
+	Count int      `json:"count"`
+	Names []string `json:"names"`
+}
+
+var artifactMediaPattern = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]+$`)
 var sourceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var artifactIDPattern = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$`)
@@ -67,6 +79,34 @@ var uriPattern = regexp.MustCompile(`^(https|app)://[^\s]+$`)
 func boundedText(data []byte, max int, empty bool) bool {
 	value, ok := stringValue(data)
 	return ok && (empty || value != "") && len(utf16.Encode([]rune(value))) <= max
+}
+
+// artifactName accepts a relative path without an empty, "." or ".." part, backslash or
+// control character.
+func artifactName(data []byte) bool {
+	name, _ := stringValue(data)
+	if !boundedText(data, 512, false) || strings.ContainsFunc(name, func(r rune) bool { return r < 32 || r == '\\' }) {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+func omittedValid(raw json.RawMessage) bool {
+	value, ok := object(raw)
+	var names []json.RawMessage
+	if !ok || !numberValue(value["count"], true, true) || json.Unmarshal(value["names"], &names) != nil || names == nil || len(names) > 20 {
+		return false
+	}
+	for _, name := range names {
+		if !artifactName(name) {
+			return false
+		}
+	}
+	return true
 }
 func matches(data []byte, pattern *regexp.Regexp) bool {
 	value, ok := stringValue(data)
@@ -185,29 +225,27 @@ func contextResultValid(value wireObject) bool {
 			ids[id] = true
 		}
 	}
+	if raw, present := value["omittedArtifacts"]; present && !omittedValid(raw) {
+		return false
+	}
 	if raw, present := value["artifacts"]; present {
 		var artifacts []json.RawMessage
-		if json.Unmarshal(raw, &artifacts) != nil || artifacts == nil || len(artifacts) > 1 {
+		if json.Unmarshal(raw, &artifacts) != nil || artifacts == nil || len(artifacts) > 33 {
 			return false
 		}
 		for _, raw := range artifacts {
 			artifact, ok := object(raw)
-			if !ok || !boundedText(artifact["name"], 128, false) || !boundedText(artifact["content"], 262144, true) || !matches(artifact["id"], artifactIDPattern) || !matches(artifact["sha256"], digestPattern) {
+			if !ok || !artifactName(artifact["name"]) || !boundedText(artifact["content"], 1400000, true) || !matches(artifact["id"], artifactIDPattern) || !matches(artifact["sha256"], digestPattern) {
 				return false
-			}
-			name, _ := stringValue(artifact["name"])
-			if name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
-				return false
-			}
-			for _, r := range name {
-				if r < 32 {
-					return false
-				}
 			}
 			status, _ := stringValue(artifact["status"])
-			media, _ := stringValue(artifact["mediaType"])
-			if status != "draft" || (media != "text/plain" && media != "text/markdown" && media != "application/json") {
+			if status != "draft" || !boundedText(artifact["mediaType"], 127, false) || !matches(artifact["mediaType"], artifactMediaPattern) {
 				return false
+			}
+			if raw, present := artifact["encoding"]; present {
+				if encoding, _ := stringValue(raw); encoding != "base64" {
+					return false
+				}
 			}
 			var refs []json.RawMessage
 			if json.Unmarshal(artifact["sourceIds"], &refs) != nil || refs == nil || len(refs) > 16 {

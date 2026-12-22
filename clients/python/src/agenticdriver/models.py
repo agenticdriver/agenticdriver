@@ -7,6 +7,7 @@ from .context import (
     ContextInput,
     ContextManifest,
     DraftArtifact,
+    OmittedArtifacts,
     MediaType,
 )
 from .retrieval import RetrievalRequest, RetrievalSearch, RetrievalResult
@@ -94,6 +95,9 @@ class RunRequest(_RunRequest, total=False):
     retry: RetryPolicy
     applicationTools: list["ApplicationToolDefinition"]
     approvals: "ApprovalPolicy"
+    # "sandboxed" lets the agent use its own tools in an OS sandbox on the host.
+    mode: Literal["restricted", "sandboxed"]
+    # Sandboxed runs only: a host-configured folder id, never a path.
     workspace: str
     tools: list[str]
     requiredCapabilities: list[str]
@@ -128,6 +132,7 @@ class RunResult(_Result, total=False):
     output: Json
     sources: list[ContextManifest]
     artifacts: list[DraftArtifact]
+    omittedArtifacts: OmittedArtifacts
     retrieval: RetrievalResult
 
 

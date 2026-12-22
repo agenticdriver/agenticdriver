@@ -3,7 +3,6 @@ import re
 from urllib.parse import urlsplit
 
 MEDIA = {"text/plain", "text/markdown", "image/png", "image/jpeg", "image/webp", "application/pdf"}
-ARTIFACT_MEDIA = {"text/plain", "text/markdown", "application/json"}
 
 def _string(value, limit, empty=True):
     return isinstance(value, str) and (empty or bool(value)) and len(value.encode("utf-16-le", errors="surrogatepass")) // 2 <= limit
@@ -47,21 +46,32 @@ def _source(value, timestamp):
             and _digest(value.get("sha256")) and value.get("origin") in ("inline", "reference", "retrieval")
             and ("expiresAt" not in value or timestamp(value["expiresAt"])))
 
+def _artifact_name(value):
+    """A relative path: no empty, "." or ".." part, backslash or control character."""
+    return (_string(value, 512, False) and re.search(r"[\\\x00-\x1f]", value) is None
+            and all(part not in ("", ".", "..") for part in value.split("/")))
+
+def _omitted(value):
+    return (isinstance(value, dict) and type(value.get("count")) is int and value["count"] > 0
+            and isinstance(value.get("names"), list) and len(value["names"]) <= 20 and all(_artifact_name(name) for name in value["names"]))
+
 def valid_context_result(value, timestamp):
     sources, artifacts = value.get("sources", []), value.get("artifacts", [])
     if not isinstance(sources, list) or len(sources) > 16 or not all(_source(source, timestamp) for source in sources):
         return False
     ids = {source["id"] for source in sources}
-    if len(ids) != len(sources) or not isinstance(artifacts, list) or len(artifacts) > 1:
+    if len(ids) != len(sources) or not isinstance(artifacts, list) or len(artifacts) > 33:
+        return False
+    if "omittedArtifacts" in value and not _omitted(value["omittedArtifacts"]):
         return False
     for artifact in artifacts:
         if not isinstance(artifact, dict):
             return False
-        name, aid = artifact.get("name"), artifact.get("id")
-        if (not isinstance(name, str) or not _string(name, 128, False) or name in (".", "..") or re.search(r"[/\\\x00-\x1f]", name)
+        aid, media = artifact.get("id"), artifact.get("mediaType")
+        if (not _artifact_name(artifact.get("name"))
                 or not isinstance(aid, str) or re.fullmatch(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", aid) is None
-                or artifact.get("status") != "draft" or not isinstance(artifact.get("mediaType"), str) or artifact["mediaType"] not in ARTIFACT_MEDIA
-                or not _string(artifact.get("content"), 262_144) or not _digest(artifact.get("sha256"))):
+                or artifact.get("status") != "draft" or not isinstance(media, str) or not _string(media, 127) or re.fullmatch(r"[a-z]+/[a-z0-9.+-]+", media) is None
+                or artifact.get("encoding", "base64") != "base64" or not _string(artifact.get("content"), 1_400_000) or not _digest(artifact.get("sha256"))):
             return False
         references = artifact.get("sourceIds")
         if not isinstance(references, list) or len(references) > 16 or not all(_id(sid) and sid in ids for sid in references) or len(set(references)) != len(references):

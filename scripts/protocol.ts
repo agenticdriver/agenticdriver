@@ -31,6 +31,8 @@ import {
 import {
   ContextManifestSchema,
   DraftArtifactSchema,
+  MAX_RETURNED_FILES,
+  OmittedArtifactsSchema,
   ContextMediaTypeSchema,
 } from "../src/context-types.js";
 import { UsageRecordSchema } from "../src/usage.js";
@@ -201,6 +203,9 @@ const schemas = {
   DraftArtifact: z.toJSONSchema(DraftArtifactSchema, {
     target: "draft-2020-12",
   }),
+  OmittedArtifacts: z.toJSONSchema(OmittedArtifactsSchema, {
+    target: "draft-2020-12",
+  }),
   ProtocolInfo: {
     type: "object",
     required: ["protocol", "version", "supportedVersions", "features"],
@@ -248,7 +253,12 @@ const schemas = {
       text: string,
       output: {},
       sources: { type: "array", maxItems: 16, items: ref("ContextManifest") },
-      artifacts: { type: "array", maxItems: 1, items: ref("DraftArtifact") },
+      artifacts: {
+        type: "array",
+        maxItems: MAX_RETURNED_FILES + 1,
+        items: ref("DraftArtifact"),
+      },
+      omittedArtifacts: ref("OmittedArtifacts"),
       retrieval: ref("RetrievalResult"),
       usage: ref("Usage"),
       steps: { type: "integer", minimum: 1 },

@@ -14,7 +14,8 @@ mod citations;
 pub mod context;
 pub use citations::validate_source_citations;
 pub use context::{
-    ArtifactRequest, ContextInput, ContextManifest, ContextSource, DraftArtifact, SourceLocation,
+    ArtifactRequest, ContextInput, ContextManifest, ContextSource, DraftArtifact, OmittedArtifacts,
+    SourceLocation,
 };
 pub mod ingestion;
 pub use ingestion::{
@@ -140,6 +141,13 @@ impl From<std::io::Error> for Error {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RunMode {
+    Restricted,
+    Sandboxed,
+}
+
 #[derive(Debug, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RunRequest {
@@ -149,7 +157,10 @@ pub struct RunRequest {
     pub application_tools: Vec<ApplicationToolDefinition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approvals: Option<ApprovalPolicy>,
-    /// A host-configured workspace id, never a path.
+    /// `Sandboxed` lets the agent use its own tools in an OS sandbox on the host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<RunMode>,
+    /// Sandboxed runs only: a host-configured folder id, never a path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -239,6 +250,8 @@ pub struct RunResult {
     pub sources: Option<Vec<ContextManifest>>,
     #[serde(default, deserialize_with = "context::optional_artifacts")]
     pub artifacts: Option<Vec<DraftArtifact>>,
+    #[serde(default, deserialize_with = "context::optional_omitted")]
+    pub omitted_artifacts: Option<OmittedArtifacts>,
     pub run_id: String,
     pub provider: String,
     pub model: String,

@@ -80,6 +80,8 @@ pub struct ArtifactRequest {
     pub name: String,
     pub media_type: String,
 }
+/// The requested artifact or a file a sandboxed run made. A file is named by its path in the
+/// run's folder; check it before using it as a path.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DraftArtifact {
@@ -88,8 +90,16 @@ pub struct DraftArtifact {
     pub id: String,
     pub status: String,
     pub content: String,
+    /// `base64` when `content` is not the text itself.
+    pub encoding: Option<String>,
     pub sha256: String,
     pub source_ids: Vec<String>,
+}
+/// Files a sandboxed run made that did not fit the limits.
+#[derive(Debug, Deserialize)]
+pub struct OmittedArtifacts {
+    pub count: u64,
+    pub names: Vec<String>,
 }
 pub(crate) fn bounded(value: Option<&Value>, limit: usize, empty: bool) -> bool {
     value
@@ -203,23 +213,66 @@ pub(crate) fn source_valid(value: &Value) -> bool {
     }
     true
 }
+/// A relative path without an empty, `.` or `..` part, backslash or control character.
+fn artifact_name(value: Option<&Value>) -> bool {
+    bounded(value, 512, false)
+        && value.and_then(Value::as_str).is_some_and(|name| {
+            !name.chars().any(|c| c < ' ' || c == '\\')
+                && name
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "." | ".."))
+        })
+}
+fn artifact_media(value: Option<&Value>) -> bool {
+    bounded(value, 127, false)
+        && value
+            .and_then(Value::as_str)
+            .and_then(|media| media.split_once('/'))
+            .is_some_and(|(kind, name)| {
+                !kind.is_empty()
+                    && kind.bytes().all(|c| c.is_ascii_lowercase())
+                    && !name.is_empty()
+                    && name.bytes().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || b".+-".contains(&c)
+                    })
+            })
+}
+fn omitted_valid(value: &Value) -> bool {
+    value
+        .get("count")
+        .and_then(Value::as_u64)
+        .is_some_and(|n| n > 0)
+        && value
+            .get("names")
+            .and_then(Value::as_array)
+            .is_some_and(|names| {
+                names.len() <= 20 && names.iter().all(|name| artifact_name(Some(name)))
+            })
+}
+pub(crate) fn optional_omitted<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<OmittedArtifacts>, D::Error> {
+    let value = Value::deserialize(d)?;
+    if !omitted_valid(&value) {
+        return Err(serde::de::Error::custom("Invalid omitted artifacts"));
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
 fn artifact_valid(value: &Value) -> bool {
     let Some(artifact) = value.as_object() else {
         return false;
     };
-    if !bounded(artifact.get("name"), 128, false)
-        || !bounded(artifact.get("content"), 262_144, true)
+    if !artifact_name(artifact.get("name"))
+        || !artifact_media(artifact.get("mediaType"))
+        || !bounded(artifact.get("content"), 1_400_000, true)
         || !digest(artifact.get("sha256"))
         || artifact.get("status").and_then(Value::as_str) != Some("draft")
-        || !matches!(
-            artifact.get("mediaType").and_then(Value::as_str),
-            Some("text/plain" | "text/markdown" | "application/json")
-        )
+        || artifact
+            .get("encoding")
+            .is_some_and(|encoding| encoding.as_str() != Some("base64"))
     {
-        return false;
-    }
-    let name = artifact["name"].as_str().unwrap();
-    if name == "." || name == ".." || name.chars().any(|c| c < ' ' || c == '/' || c == '\\') {
         return false;
     }
     let Some(uuid) = artifact.get("id").and_then(Value::as_str) else {
@@ -261,7 +314,7 @@ pub(crate) fn optional_artifacts<'de, D: Deserializer<'de>>(
     let value = Value::deserialize(d)?;
     if !value
         .as_array()
-        .is_some_and(|artifacts| artifacts.len() <= 1 && artifacts.iter().all(artifact_valid))
+        .is_some_and(|artifacts| artifacts.len() <= 33 && artifacts.iter().all(artifact_valid))
     {
         return Err(serde::de::Error::custom("Invalid draft artifacts"));
     }
@@ -301,4 +354,47 @@ pub(crate) fn relationships_valid(result: &crate::RunResult) -> bool {
                 let refs: std::collections::BTreeSet<_> = artifact.source_ids.iter().collect();
                 refs.len() == artifact.source_ids.len() && refs.iter().all(|id| ids.contains(id))
             })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{RunMode, RunRequest, RunResult};
+    use serde_json::{json, Value};
+
+    #[test]
+    fn sandboxed_run_conformance() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../protocol/fixtures/sandboxed-run.json"
+        ))
+        .unwrap();
+        let mut request = RunRequest::new(
+            "my-codex",
+            "gpt-6-luna",
+            "Read brief.md and make a logo as logo.svg and logo.png.",
+        );
+        request.mode = Some(RunMode::Sandboxed);
+        request.workspace = Some("brand-brief".into());
+        assert_eq!(serde_json::to_value(request).unwrap(), fixture["request"]);
+
+        let parse = |value: &Value| serde_json::from_value::<RunResult>(value.clone());
+        let result = parse(&fixture["result"]).unwrap();
+        let artifacts = result.artifacts.unwrap();
+        assert_eq!(artifacts[0].encoding, None);
+        assert_eq!(artifacts[1].encoding.as_deref(), Some("base64"));
+        assert_eq!(result.omitted_artifacts.unwrap().count, 2);
+        for change in fixture["invalidArtifacts"].as_array().unwrap() {
+            let mut value = fixture["result"].clone();
+            let mut artifact = value["artifacts"][0].clone();
+            for (key, field) in change.as_object().unwrap() {
+                artifact[key] = field.clone();
+            }
+            value["artifacts"] = json!([artifact]);
+            assert!(parse(&value).is_err(), "{change}");
+        }
+        for omitted in fixture["invalidOmitted"].as_array().unwrap() {
+            let mut value = fixture["result"].clone();
+            value["omittedArtifacts"] = omitted.clone();
+            assert!(parse(&value).is_err(), "{omitted}");
+        }
+    }
 }

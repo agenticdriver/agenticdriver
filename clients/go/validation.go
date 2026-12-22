@@ -101,7 +101,7 @@ func (result *Result) UnmarshalJSON(data []byte) error {
 	if raw, present := value["retrieval"]; present && !retrievalValid(raw) {
 		return invalidRetrieval()
 	}
-	if !ok || !contextResultValid(value) || json.Unmarshal(exactSessionFields(value, "session", "retrieval", "sources", "artifacts", "runId", "provider", "model", "text", "output", "usage", "steps", "finishReason"), &decoded) != nil || !stringField(value, "runId", false) || !stringField(value, "provider", false) || !stringField(value, "model", false) || !stringField(value, "text", true) || !numberValue(value["steps"], true, true) || !usageValid(value["usage"]) || (decoded.FinishReason != "stop" && decoded.FinishReason != "length") {
+	if !ok || !contextResultValid(value) || json.Unmarshal(exactSessionFields(value, "session", "retrieval", "sources", "artifacts", "omittedArtifacts", "runId", "provider", "model", "text", "output", "usage", "steps", "finishReason"), &decoded) != nil || !stringField(value, "runId", false) || !stringField(value, "provider", false) || !stringField(value, "model", false) || !stringField(value, "text", true) || !numberValue(value["steps"], true, true) || !usageValid(value["usage"]) || (decoded.FinishReason != "stop" && decoded.FinishReason != "length") {
 		return &Error{Code: "INVALID_RESPONSE", Message: "The driver returned an invalid run result."}
 	}
 	*result = Result(decoded)

@@ -61,9 +61,20 @@ class ArtifactRequest(TypedDict):
     name: str
     mediaType: Literal["text/plain", "text/markdown", "application/json"]
 
-class DraftArtifact(ArtifactRequest):
+class _DraftArtifact(TypedDict):
     id: str
+    # A file from a sandboxed run is named by its path in the run's folder. Check it before use.
+    name: str
+    mediaType: str
     status: Literal["draft"]
     content: str
     sha256: str
     sourceIds: list[str]
+
+class DraftArtifact(_DraftArtifact, total=False):
+    # Set when content is not the text itself.
+    encoding: Literal["base64"]
+
+class OmittedArtifacts(TypedDict):
+    count: int
+    names: list[str]

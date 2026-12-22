@@ -1,0 +1,58 @@
+{
+  "request": {
+    "provider": "my-codex",
+    "model": "gpt-6-luna",
+    "input": "Read brief.md and make a logo as logo.svg and logo.png.",
+    "mode": "sandboxed",
+    "workspace": "brand-brief"
+  },
+  "result": {
+    "runId": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b",
+    "provider": "my-codex",
+    "model": "gpt-6-luna",
+    "text": "The logo is in both files.",
+    "usage": {},
+    "steps": 1,
+    "finishReason": "stop",
+    "artifacts": [
+      {
+        "id": "0b6e1d9c-52f4-4d1e-8a3b-6f7c8d9e0a1b",
+        "name": "logo/fernhill.svg",
+        "mediaType": "image/svg+xml",
+        "status": "draft",
+        "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        "sha256": "900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601",
+        "sourceIds": []
+      },
+      {
+        "id": "1c7f2ead-63a5-4e2f-9b4c-7a8d9eaf1b2c",
+        "name": "logo/fernhill.bin",
+        "mediaType": "application/octet-stream",
+        "status": "draft",
+        "content": "AAEC",
+        "encoding": "base64",
+        "sha256": "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc",
+        "sourceIds": []
+      }
+    ],
+    "omittedArtifacts": { "count": 2, "names": ["logo/print.pdf"] }
+  },
+  "invalidArtifacts": [
+    { "name": "../logo.svg" },
+    { "name": "logo/../../logo.svg" },
+    { "name": "/logo.svg" },
+    { "name": "logo//fernhill.svg" },
+    { "name": "logo/./fernhill.svg" },
+    { "name": "logo\\fernhill.svg" },
+    { "name": "logo\nfernhill.svg" },
+    { "name": "" },
+    { "encoding": "gzip" },
+    { "mediaType": "svg" },
+    { "status": "final" }
+  ],
+  "invalidOmitted": [
+    { "count": 0, "names": [] },
+    { "count": 1, "names": ["../logo.svg"] },
+    { "count": 1 }
+  ]
+}
