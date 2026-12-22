@@ -22,6 +22,8 @@ import {
   commandRules,
   deviceControls,
   deviceModeActive,
+  disabledSkills,
+  personalRules,
   restrictions,
   sandboxedControls,
   sandboxedProfileActive,
@@ -312,6 +314,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
       let bridge: Awaited<ReturnType<typeof nativeMcpBridge>> | undefined;
       let interruptAcknowledged = false;
       let historyPending = false;
+      let threadConfig: Record<string, unknown> | undefined;
       const rpc = (id: number, method: string, params: unknown) =>
         send({ id, method, params });
       const prompt = [
@@ -357,6 +360,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
             root,
             profile: accountProfile,
             programs: program.programs,
+            hidden: await personalRules(accountProfile),
             env,
             hosts: codexHosts,
           });
@@ -466,6 +470,27 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                   throw policy();
                 }
                 if (message.id !== undefined) {
+                  if (message.id === 7 && phase === 2 && threadConfig) {
+                    if (message.error !== undefined)
+                      throw failure(message.error);
+                    const config = {
+                      ...threadConfig,
+                      ...disabledSkills(message.result),
+                    };
+                    threadConfig = undefined;
+                    rpc(
+                      3,
+                      "thread/start",
+                      threadParams({
+                        model: request.model,
+                        cwd,
+                        root,
+                        device,
+                        config,
+                      }),
+                    );
+                    return;
+                  }
                   if (message.id === 6 && phase === 3 && historyPending) {
                     if (message.error !== undefined)
                       throw failure(message.error);
@@ -524,17 +549,8 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                       if (Object.hasOwn(servers, bridge.name)) throw policy();
                       overrides[`mcp_servers.${bridge.name}`] = bridge.config;
                     }
-                    rpc(
-                      3,
-                      "thread/start",
-                      threadParams({
-                        model: request.model,
-                        cwd,
-                        root,
-                        device,
-                        config: overrides,
-                      }),
-                    );
+                    threadConfig = overrides;
+                    rpc(7, "skills/list", { cwds: [root ?? cwd] });
                   } else if (phase === 3) {
                     // Without this profile, sandboxed commands could read the sign-in.
                     // Without these settings, a device run would not ask first.
@@ -545,6 +561,16 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                       )
                     )
                       throw policy();
+                    if (
+                      root &&
+                      !device &&
+                      z.array(z.unknown()).parse(value.instructionSources)
+                        .length
+                    )
+                      throw new DriverError(
+                        "CLI_POLICY_VIOLATION",
+                        "The account's own AGENTS.md would reach a sandboxed run. The host owner must replace the link in the connection's Codex profile with a regular file.",
+                      );
                     threadId = z
                       .string()
                       .min(1)

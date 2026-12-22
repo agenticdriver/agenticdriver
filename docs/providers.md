@@ -215,8 +215,8 @@ used by `GEMINI_CLI_HOME`; it is not the `.gemini` directory itself.
   [application-tool bridge](native-tools.md) exposes only selected SDK tools
   through an owned MCP helper; inherited MCP servers stay disabled.
   Native shell, file, image, agent, MCP and goal operations are unavailable in
-  the default text registry. Global `AGENTS.md` and skill descriptions still enter
-  the prompt. See the [native evidence and limits](validation/codex-2026-09-25.md).
+  the default text registry. The global `AGENTS.md` still enters the prompt; the
+  account's skills do not, listed or named with `$`. See the [native evidence and limits](validation/codex-2026-09-25.md).
 - Claude Code runs through the official Claude Agent SDK, which drives the
   configured, unmodified Claude Code binary; the SDK's bundled binary is never
   used. See [Claude Agent SDK runtime](#claude-agent-sdk-runtime). Each run uses

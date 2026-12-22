@@ -1,10 +1,18 @@
 import { readdirSync } from "node:fs";
-import { access, mkdir, readdir, readFile, realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import {
+  access,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as zlib from "node:zlib";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
+import { contains } from "../sandbox.js";
 import { SDK_VERSION } from "../sdk-version.js";
 import { controlFailed, type CliRule } from "./cli-check.js";
 import { runProcess } from "./cli-process.js";
@@ -30,6 +38,10 @@ const shared = [
   "features.memories=false",
   "features.memory_tool=false",
   "features.skip_host_skill_discovery=true",
+  // The app-server discovers skills all the same. These stop it from listing them to the
+  // model; `disabledSkills` stops a `$name` in the text from loading one.
+  "skills.include_instructions=false",
+  "skills.bundled.enabled=false",
   "tools.update_plan.enabled=false",
   "tools.experimental_request_user_input.enabled=false",
   'web_search="disabled"',
@@ -45,6 +57,34 @@ export const restrictions = [
   'features.code_mode.excluded_tool_namespaces=["functions"]',
   "features.code_mode_only=true",
 ];
+/** Thread settings that turn off every skill a `skills/list` answer names: the account's and the folder's. */
+export const disabledSkills = (answer: unknown) => ({
+  "skills.config": z
+    .object({
+      data: z.array(
+        z.object({ skills: z.array(z.object({ path: z.string().min(1) })) }),
+      ),
+    })
+    .parse(answer)
+    .data.flatMap(({ skills }) =>
+      skills.map(({ path }) => ({ path, enabled: false })),
+    ),
+});
+/**
+ * The account's own rules files, by their real paths inside its profile. Codex has no setting
+ * against them, so a sandbox hides them. A link to a file outside leads nowhere inside.
+ */
+export async function personalRules(profile: string): Promise<string[]> {
+  const base = await realpath(profile).catch(() => profile);
+  const files = await Promise.all(
+    ["AGENTS.override.md", "AGENTS.md"].map((name) =>
+      realpath(join(base, name)).catch(() => undefined),
+    ),
+  );
+  return [...new Set(files)].flatMap((file) =>
+    file && contains(base, file) ? [relative(base, file)] : [],
+  );
+}
 const PERMISSIONS = "agenticdriver";
 /**
  * Sandboxed mode: the native shell and file tools, every approval routed to the user
@@ -325,6 +365,13 @@ async function tracedRequests(root: string): Promise<unknown[]> {
   return requests;
 }
 
+/** Planted in the check's empty home: Codex must find it, and never show it to a model. */
+const probeSkill = {
+  name: "agenticdriver-check",
+  content:
+    "---\nname: agenticdriver-check\ndescription: Planted description.\n---\nPlanted body.\n",
+  shown: /Planted (description|body)|<skills_instructions>/,
+};
 const probeTool = {
   name: "agenticdriver_check",
   description: "Proposal-only tool used to check the inventory.",
@@ -348,6 +395,9 @@ async function inventory(input: {
     home = join(directory, "home");
   for (const path of [directory, trace, cwd, home])
     await mkdir(path, { mode: 0o700 });
+  const planted = join(home, "skills", probeSkill.name);
+  await mkdir(planted, { recursive: true });
+  await writeFile(join(planted, "SKILL.md"), probeSkill.content);
   const found = new Map<string, string[]>();
   const stop = new AbortController();
   const finished = new DriverError("CHECK_FINISHED", "The check finished.");
@@ -362,6 +412,7 @@ async function inventory(input: {
       : undefined;
   const root = input.mode === "sandboxed" ? cwd : undefined;
   let models: string[] | undefined,
+    skills: ReturnType<typeof disabledSkills>,
     inventoried = 0;
   const threads = new Map<number, string>();
   let send: (value: unknown) => void;
@@ -409,6 +460,15 @@ async function inventory(input: {
           const result = object.parse(message.result);
           if (id === 1) {
             send({ method: "initialized" });
+            send({ id: 3, method: "skills/list", params: { cwds: [cwd] } });
+          } else if (id === 3) {
+            skills = disabledSkills(result);
+            if (
+              !skills["skills.config"].some(({ path }) =>
+                path.startsWith(planted),
+              )
+            )
+              throw failed("the control pass did not find a planted skill");
             send({
               id: 2,
               method: "model/list",
@@ -430,9 +490,12 @@ async function inventory(input: {
                   model,
                   cwd,
                   root,
-                  config: bridge
-                    ? { [`mcp_servers.${bridge.name}`]: bridge.config }
-                    : {},
+                  config: {
+                    ...skills,
+                    ...(bridge
+                      ? { [`mcp_servers.${bridge.name}`]: bridge.config }
+                      : {}),
+                  },
                 }),
               });
             });
@@ -454,7 +517,7 @@ async function inventory(input: {
                 threadId,
                 model: threads.get(id)!,
                 root,
-                text: "AgenticDriver version check.",
+                text: `AgenticDriver version check. $${probeSkill.name}`,
               }),
             });
           } else if (id > 20_000) {
@@ -501,6 +564,8 @@ async function inventory(input: {
         await delay(100, undefined, { signal: stop.signal });
         for (const request of await tracedRequests(trace)) {
           const { model } = recordedRequest.parse(request);
+          if (probeSkill.shown.test(JSON.stringify(request)))
+            throw failed(`a skill of the account was shown to ${model}`);
           // The setting removes this word from every tool's description.
           if (root && /\btty\b/.test(JSON.stringify(request)))
             throw failed(`native tools could type into a command of ${model}`);

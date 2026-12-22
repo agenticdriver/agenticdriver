@@ -22,6 +22,7 @@ import { DriverError } from "../src/errors.js";
 import { runProcess } from "../src/providers/cli-process.js";
 import {
   codexProgram,
+  personalRules,
   sandboxedControls,
 } from "../src/providers/codex-controls.js";
 import {
@@ -170,6 +171,31 @@ test("a command inside cannot write, read or connect outside", async (t) => {
   assert.deepEqual(await readdir(f.outside), ["marker"]);
   await assert.rejects(stat(join(homedir(), "new")));
   assert.equal(await readFile(join(f.root, "made.txt"), "utf8"), "made\n");
+});
+
+test("the account's own rules file is hidden inside and untouched outside", async (t) => {
+  const missing = await sandboxMissing();
+  if (missing) return t.skip(missing);
+  const { root, profile, outside } = await folders(t);
+  assert.deepEqual(await personalRules(profile), []);
+  await writeFile(join(profile, "real.md"), "personal rules");
+  await symlink("real.md", join(profile, "AGENTS.md"));
+  await writeFile(join(outside, "rules.md"), "personal rules");
+  await symlink(join(outside, "rules.md"), join(profile, "AGENTS.override.md"));
+  const hidden = await personalRules(profile);
+  assert.deepEqual(hidden, ["real.md"]);
+  const env = { PATH: process.env.PATH, HOME: homedir() };
+  const inside = await shell(
+    { root, profile, hidden, programs: [], env, hosts: ["chatgpt.com"] },
+    `cat ${profile}/AGENTS.md 2>/dev/null
+     test -f ${profile}/AGENTS.md || echo hidden
+     test -e ${profile}/AGENTS.override.md || echo absent`,
+  );
+  assert.equal(inside, "hidden\nabsent\n");
+  assert.equal(
+    await readFile(join(profile, "AGENTS.md"), "utf8"),
+    "personal rules",
+  );
 });
 
 test("the only way out is the proxy, which refuses other hosts", async (t) => {

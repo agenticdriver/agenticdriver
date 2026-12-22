@@ -144,6 +144,7 @@ const certificates = [
   "CODEX_CA_CERTIFICATE",
 ] as const;
 
+
 export interface SandboxInput {
   /** Canonical folder the agent works in. Writable, at the same path inside. */
   root: string;
@@ -151,6 +152,8 @@ export interface SandboxInput {
   profile: string;
   /** Vendor program files, read-only at a fixed path inside. */
   programs: readonly { source: string; target: string }[];
+  /** Files of the profile that the agent must not see, by their paths inside it. */
+  hidden?: readonly string[];
   /** From `cliEnvironment()`; the sandbox keeps only what still means something inside. */
   env: NodeJS.ProcessEnv;
 }
@@ -194,6 +197,11 @@ export function sandboxArguments(input: SandboxInput): string[] {
     "--bind",
     input.profile,
     input.profile,
+    ...(input.hidden ?? []).flatMap((path) => [
+      "--ro-bind",
+      "/dev/null",
+      join(input.profile, path),
+    ]),
     "--bind",
     input.root,
     input.root,
@@ -226,7 +234,7 @@ function sandboxEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   };
 }
 
-const contains = (parent: string, path: string) => {
+export const contains = (parent: string, path: string) => {
   const rest = relative(parent, path);
   return (
     rest === "" ||

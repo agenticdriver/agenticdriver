@@ -89,7 +89,8 @@ below the first qualified one (Codex 0.157.0, Claude Code 2.1.282, Antigravity
   Codex's MCP inventory must be empty, or with application tools on hold exactly the
   owned server and tool; that pass uses one model. A control pass with an
   environment must show the shell and patch tools, which proves that the check can
-  see them. Reading the trace needs Node 22.15 or newer; on older releases the check
+  see them. A skill planted in the empty home must be found by Codex and yet never
+  appear in a request, even when the prompt names it. Reading the trace needs Node 22.15 or newer; on older releases the check
   fails and names the reason.
 - **Claude Code.** Starts the pinned Agent SDK against the binary and requires the
   inventory every run requires: no built-in tools, commands or memory files, and no MCP
