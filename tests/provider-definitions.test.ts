@@ -75,15 +75,23 @@ test("setup wire accepts older hosts, exposes supported methods and preserves na
   const modern = ManagementSnapshotSchema.parse(
     await fixture("management-catalog"),
   );
-  assert.deepEqual(modern.providerDefinitions, providerDefinitions());
+  assert.deepEqual(
+    modern.providerDefinitions,
+    providerDefinitions({ ownedSignIn: true }),
+  );
   const api = modern.providerDefinitions!.find((d) => d.kind === "openai")!;
   assert.deepEqual(
     api.methods.map((m) => m.interaction),
     ["api-key", "secret-reference"],
   );
   const native = modern.providerDefinitions!.find((d) => d.kind === "codex")!;
-  assert.equal(native.methods[0]!.credentialOwner, "native-runtime");
-  assert.equal(native.methods[0]!.interaction, "external");
+  assert.deepEqual(
+    native.methods.map((m) => [m.interaction, m.credentialOwner]),
+    [
+      ["device-code", "native-runtime"],
+      ["external", "native-runtime"],
+    ],
+  );
   assert.deepEqual(modern.providers[0], {
     id: "native",
     kind: "codex",

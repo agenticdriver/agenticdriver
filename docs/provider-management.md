@@ -75,7 +75,7 @@ them until it supports their flow. Render text as text and accept only safe HTTP
 documentation links.
 
 Qualified hosts advertise the optional [owned provider sign-in lifecycle](provider-sign-in.md)
-for Codex device authentication. Other native providers retain existing-session setup.
+for Codex and Claude Code. Other native providers retain existing-session setup.
 [The reference review](provider-connection-design.md)
 explains the connection model and gateway/observability boundaries.
 

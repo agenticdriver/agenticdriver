@@ -58,7 +58,7 @@ The Go and Python examples use their standard HTTP servers. The Rust example use
 ## What the component owns
 
 - Provider instance list, refresh time, reported health and account identifier.
-- Searchable provider picker and guided connection methods reported by the selected host: existing native sign-in, owned Codex device sign-in, write-only API key, host credential reference and compatible endpoint. Account identity, executable paths and other advanced settings remain available.
+- Searchable provider picker and guided connection methods reported by the selected host: existing native sign-in, owned Codex and Claude sign-in, write-only API key, host credential reference and compatible endpoint. Account identity, executable paths and other advanced settings remain available.
 - Revision-checked remote changes to display name, enabled state, native executable/account directory, reasoning effort, API endpoint and credential reference; API keys are write-only.
 - Confirmed removal when `management.removalSupported` is true. Older hosts and
   read-only connections do not show this control. Removal uses the existing
@@ -92,7 +92,7 @@ cannot replace a newer successful view. **Disconnect saved host** is offered onl
 when the application supplies that permission. Initial backend failures also offer
 a retry instead of showing a connection wizard before permissions are known.
 
-Provider-native installation, token exchange, storage and refresh remain with the official runtime on the provider machine. Qualified hosts can guide [Codex device sign-in](provider-sign-in.md) from the component. Extension settings remain host-operator owned. Hosts that offer [managed runtimes](provider-runtimes.md) show the current and latest version, the last check, **Update now**, **Roll back** and the automatic-updates switch for each vendor CLI. The panel does not expose arbitrary process arguments/environment variables. Codex device sign-in opens the official provider page in the user's browser. Supported settings match the SDK's qualified runtime adapters.
+Provider-native installation, token exchange, storage and refresh remain with the official runtime on the provider machine. Qualified hosts can guide [Codex and Claude sign-in](provider-sign-in.md) from the component; offer Claude sign-in only in the host owner's own management view, never to an application's users. Extension settings remain host-operator owned. Hosts that offer [managed runtimes](provider-runtimes.md) show the current and latest version, the last check, **Update now**, **Roll back** and the automatic-updates switch for each vendor CLI. The panel does not expose arbitrary process arguments/environment variables. Sign-in opens the official provider page in the user's browser. Supported settings match the SDK's qualified runtime adapters.
 
 ## Add a provider connection
 
@@ -100,7 +100,7 @@ Choose **Add provider**, search for the provider or gateway, and select its adve
 
 Saving a connection does not run a model, start provider sign-in or extend any application's execution grant. Model discovery may run afterward and reports its own status. New instances allow all explicitly selected models by default; use **Models** for a connection allowlist. A gateway connection identifies that gateway account, not a guaranteed upstream provider/account; configure upstream routing and billing at the gateway.
 
-Owned sign-in presents its device code, polls caller-owned setup state and requires explicit account confirmation after native verification. It stays available through refresh and can be cancelled without changing shared accounts. The component hides this method when `provider-setup` is absent.
+Owned sign-in presents a device code, or a link and a field for the code that page shows. It polls caller-owned setup state and requires explicit account confirmation after native verification. It stays available through refresh and can be cancelled without changing shared accounts. The component hides sign-in methods when `provider-setup` is absent.
 
 The shared component reads optional `management.providerDefinitions`. Older hosts without that field retain the original `supportedKinds` settings form. All four language packages preserve this metadata and Codex's `applicationTools` setting when configuration is saved. [Provider management](provider-management.md#connection-definitions) documents the typed contract. The [connection design review](provider-connection-design.md) records the T3 Code, OpenCode, gateway and Langfuse references and the native sign-in lifecycle.
 

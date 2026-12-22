@@ -1,7 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { DriverError } from "../errors.js";
 import type { SetupMethod, SetupMethodContext } from "../setup-types.js";
-import { runProcess } from "./cli-process.js";
 import type { AcpAuthMethod, AcpRegistryEntry } from "./acp-registry.js";
 import {
   acpArguments,
@@ -14,8 +13,8 @@ import {
   acpVersion,
   restrictedRequest,
   withAcpProcess,
-  type AcpLaunch,
 } from "./acp.js";
+import { relayTerminalLogin } from "./terminal-login.js";
 
 /**
  * ACP sign-in on the setup method contract (`setup-types.ts`). The vendor program signs in
@@ -66,63 +65,6 @@ async function freshProfile(
     );
 }
 
-/**
- * Relay a terminal login. The process is never given a display or browser variable, so it
- * cannot open anything itself; the first URL on an allowed origin is published as a
- * `browser-code` interaction for the user to open, and only then is the pasted code
- * awaited and written to the process once. Other output is read and dropped, never logged.
- */
-export async function relayTerminalLogin(
-  launch: AcpLaunch,
-  origins: readonly string[],
-  context: Pick<SetupMethodContext, "signal" | "interaction" | "code">,
-) {
-  let published = false;
-  let delivered = false;
-  let write: (data: string) => void = () => {};
-  const scan = (line: string) => {
-    if (published) return;
-    for (const match of line.matchAll(/https:\/\/[^\s"'<>]+/g)) {
-      let url: URL;
-      try {
-        url = new URL(match[0]);
-      } catch {
-        continue;
-      }
-      if (!origins.includes(url.origin) || url.username || url.password)
-        continue;
-      published = true;
-      context.interaction({ type: "browser-code", url: url.href });
-      context.code().then(
-        (code) => {
-          delivered = true;
-          write(code + "\n");
-        },
-        () => {},
-      );
-      return;
-    }
-  };
-  await runProcess(launch.command, launch.args, {
-    env: launch.env,
-    signal: context.signal,
-    retainOutput: false,
-    onStart(writer) {
-      write = writer;
-    },
-    onLine: scan,
-    onStderrLine: scan,
-  }).catch((error: unknown) => {
-    if (error instanceof DriverError && error.code === "CLI_FAILED")
-      fail(
-        "SETUP_SIGN_IN_FAILED",
-        "The native runtime did not complete sign-in.",
-      );
-    throw error;
-  });
-  if (!published || !delivered) protocolError();
-}
-
 /** Antigravity's `agy acp --login`, and any other registry `terminal` method. */
 export function acpTerminalMethod(
   entry: AcpRegistryEntry,
@@ -150,8 +92,8 @@ export function acpTerminalMethod(
             command: sandbox.command,
             args: acpArguments(entry, sandbox, profile, method.args),
             env,
+            origins: method.browserOrigins,
           },
-          method.browserOrigins,
           context,
         );
       } finally {

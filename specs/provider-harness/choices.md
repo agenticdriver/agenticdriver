@@ -411,3 +411,21 @@ injected history and needs replaced base instructions, so tool runs could not us
   so an update cannot change the version under a run.
 - `INVALID_CLI_OUTPUT` triggers repair; `CLI_POLICY_VIOLATION` does not. The second is
   usually a model or an account at work, not a version.
+
+## Claude sign-in (slice 05)
+
+Observed on 2026-12-22 with Claude Code 2.1.353, no account involved
+([note](../../docs/validation/provider-harness-05-2026-12-22.md)).
+
+- **The printed link, not the one given to `$BROWSER`.** The `$BROWSER` link returns to a
+  port on the host, so a remote user's browser could never finish. The printed link shows
+  a code instead. `BROWSER=true` makes sure nothing opens on the host.
+- **One relay for terminal logins.** `terminal-login.ts` now serves both Claude and the
+  ACP `terminal` methods. A refused code ends the attempt, because contract 3 delivers a
+  code exactly once.
+- **Three methods, one shown first.** Subscription sign-in and the existing sign-in are
+  the visible choices. SSO, Anthropic Console, API key and host credential sit behind
+  **More ways to connect**.
+- **Remote relay is a compliance review point.** The user approved it for hosts they own.
+  Anthropic's terms do not mention relaying a one-time code; recheck before a public
+  release offers it.

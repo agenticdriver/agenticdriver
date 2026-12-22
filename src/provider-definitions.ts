@@ -137,6 +137,18 @@ const definitions: ProviderDefinition[] = [
   },
 ];
 
+const claudeSignIn = (
+  id: string,
+  label: string,
+  use: string,
+): ProviderConnectionMethod => ({
+  id,
+  label,
+  description: `${use} Open the link Claude Code gives, then paste the code it shows. Claude Code owns the credentials on the selected host.`,
+  interaction: "browser-code",
+  credentialOwner: "native-runtime",
+});
+
 /** Pure metadata. Does not inspect credentials, start a process or contact a provider. */
 export function providerDefinitions(
   options: { ownedSignIn?: boolean } = {},
@@ -155,6 +167,26 @@ export function providerDefinitions(
       interaction: "device-code",
       credentialOwner: "native-runtime",
     });
+    const claude = result.find((p) => p.kind === "claude-code")!;
+    claude.requirements =
+      "Uses the managed Claude Code copy, or a Claude Code on this Linux x64 host that passes AgenticDriver's version checks, with the optional @anthropic-ai/claude-agent-sdk@0.3.282 peer. Claude Code signs in to a new private profile and keeps the credentials; existing accounts stay unchanged. Sign in here only on a host you own. Subscription use in third-party products is subject to the provider's supported integration terms.";
+    claude.methods.unshift(
+      claudeSignIn(
+        "claude-subscription",
+        "Sign in with Claude",
+        "Use a Claude subscription.",
+      ),
+      claudeSignIn(
+        "claude-sso",
+        "Sign in with single sign-on",
+        "Use a work account your organization manages through SSO.",
+      ),
+      claudeSignIn(
+        "claude-console",
+        "Sign in with Anthropic Console",
+        "Model calls use that organization's API billing, not a subscription.",
+      ),
+    );
   }
   return result;
 }

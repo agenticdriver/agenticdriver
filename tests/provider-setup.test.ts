@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DriverError } from "../src/errors.js";
 import type { ManagementSnapshot } from "../src/management-types.js";
 import { providerDefinitions } from "../src/provider-definitions.js";
-import { providerSetup } from "../src/provider-setup.js";
+import { providerSetup, signInMethods } from "../src/provider-setup.js";
 import { runProcess } from "../src/providers/cli-process.js";
 import { codexDeviceMethod } from "../src/providers/codex-sign-in.js";
 import {
@@ -173,19 +173,23 @@ const gone = (pid: number) => {
 };
 
 test("advertised sign-in methods are exactly the registered method handlers", async () => {
-  const codex = providerDefinitions({ ownedSignIn: true }).find(
-    (d) => d.kind === "codex",
-  )!;
-  const advertised = codex.methods
-    .filter((m) => ["device-code", "browser-code"].includes(m.interaction))
-    .map((m) => ({ id: m.id, kind: codex.kind, interaction: m.interaction }));
-  assert.deepEqual(advertised, [
-    {
-      id: codexDeviceMethod.id,
-      kind: codexDeviceMethod.kind,
-      interaction: codexDeviceMethod.interaction,
-    },
-  ]);
+  const advertised = providerDefinitions({ ownedSignIn: true }).flatMap((d) =>
+    d.methods
+      .filter((m) => ["device-code", "browser-code"].includes(m.interaction))
+      .map((m) => ({ id: m.id, kind: d.kind, interaction: m.interaction })),
+  );
+  assert.deepEqual(
+    advertised,
+    signInMethods.map(({ id, kind, interaction }) => ({
+      id,
+      kind,
+      interaction,
+    })),
+  );
+  assert.deepEqual(
+    [...new Set(advertised.map((m) => m.kind))],
+    ["codex", "claude-code"],
+  );
   assert.equal(
     providerDefinitions().some((d) =>
       d.methods.some((m) =>

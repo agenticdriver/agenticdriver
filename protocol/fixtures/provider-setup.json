@@ -14,9 +14,38 @@
       "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "method": "codex-device",
       "provider": { "kind": "codex", "id": "codex-work", "accountId": "work" }
+    },
+    {
+      "action": "start",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "method": "claude-subscription",
+      "provider": {
+        "kind": "claude-code",
+        "id": "claude-work",
+        "accountId": "claude-work",
+        "name": "Work account",
+        "applicationTools": "mcp"
+      }
     }
   ],
   "invalidRequests": [
+    {
+      "action": "start",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "method": "claude-subscription",
+      "provider": {
+        "kind": "claude-code",
+        "id": "claude-work",
+        "accountId": "claude-work",
+        "reasoningEffort": "medium"
+      }
+    },
+    {
+      "action": "start",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "method": "claude-subscription",
+      "provider": { "kind": "gemini-cli", "id": "other", "accountId": "other" }
+    },
     { "action": "submit", "id": "8f5e3c2a-1b4d-4e6f-9a7b-0c1d2e3f4a5b" },
     {
       "action": "submit",
@@ -63,18 +92,18 @@
       },
       {
         "id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-        "providerId": "vendor-work",
-        "accountId": "vendor",
-        "name": "Vendor account",
+        "providerId": "claude-work",
+        "accountId": "claude-work",
+        "name": "Work account",
         "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "method": "vendor-browser",
+        "method": "claude-subscription",
         "phase": "waiting",
         "createdAt": "2026-12-21T10:00:00.000Z",
         "updatedAt": "2026-12-21T10:00:01.000Z",
         "expiresAt": "2026-12-21T10:15:00.000Z",
         "interaction": {
           "type": "browser-code",
-          "url": "https://sign-in.example.org/oauth/authorize?state=abc"
+          "url": "https://claude.ai/oauth/authorize?state=abc"
         }
       },
       {

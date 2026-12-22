@@ -7,7 +7,8 @@ from ._errors import DriverError
 from ._protocol import valid_timestamp
 
 class ProviderSetupConfig(TypedDict):
-    kind: Literal["codex"]
+    """reasoningEffort applies to Codex only."""
+    kind: Literal["codex", "claude-code"]
     id: str
     accountId: str
     name: NotRequired[str]
@@ -118,14 +119,14 @@ def setup_request(value: ProviderSetupRequest) -> ProviderSetupRequest:
             p = value.get("provider")
             valid = (set(value) == {"action", "revision", "method", "provider"}
                 and _match(_method, value.get("method")) and _match(_revision, value.get("revision"))
-                and isinstance(p, dict) and p.get("kind") == "codex"
+                and isinstance(p, dict) and p.get("kind") in ("codex", "claude-code")
                 and _match(_instance, p.get("id")) and _match(_instance, p.get("accountId"))
                 and not set(p) - {"kind", "id", "accountId", "name", "binary", "enabled", "models", "reasoningEffort", "applicationTools"}
                 and ("name" not in p or _text(p["name"], 100))
                 and ("binary" not in p or _text(p["binary"], 4096))
                 and ("enabled" not in p or isinstance(p["enabled"], bool))
                 and ("models" not in p or (isinstance(p["models"], list) and len(p["models"]) <= 1000 and all(_match(r"[a-zA-Z0-9][a-zA-Z0-9._:/\[\]-]{0,199}", m) for m in p["models"])))
-                and ("reasoningEffort" not in p or _match(r"[a-z][a-z0-9_-]{0,63}", p["reasoningEffort"]))
+                and ("reasoningEffort" not in p or p["kind"] == "codex" and _match(r"[a-z][a-z0-9_-]{0,63}", p["reasoningEffort"]))
                 and ("applicationTools" not in p or p["applicationTools"] == "mcp"))
     if not valid: raise DriverError("INVALID_SETUP_REQUEST", "Choose a supported provider setup operation.")
     return value

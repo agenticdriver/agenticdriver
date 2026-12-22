@@ -175,7 +175,7 @@ pub(crate) fn validate_request(r: &ProviderSetupRequest) -> Result<()> {
         } => {
             revision(rev)
                 && method(m)
-                && p.kind == "codex"
+                && (p.kind == "codex" || p.kind == "claude-code" && p.reasoning_effort.is_none())
                 && instance(&p.id)
                 && instance(&p.account_id)
                 && p.name.as_ref().is_none_or(|s| text(s, 100))

@@ -1,5 +1,3 @@
-import { lstat, readdir } from "node:fs/promises";
-import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { DriverError } from "../errors.js";
 import { SDK_VERSION } from "../sdk-version.js";
@@ -7,6 +5,7 @@ import type { SetupMethod } from "../setup-types.js";
 import { checkedCli } from "./cli-check.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
 import { codexRule } from "./codex-controls.js";
+import { requireFreshProfile } from "./fresh-profile.js";
 
 export interface NativeSignInAccount {
   email: string | null;
@@ -38,25 +37,8 @@ export async function codexDeviceSignIn(options: {
   interaction(value: NativeSignInInteraction): void;
   verifying(): void;
 }): Promise<NativeSignInAccount> {
-  if (process.platform !== "linux" || process.arch !== "x64")
-    fail(
-      "SETUP_UNAVAILABLE",
-      "Owned Codex sign-in currently requires the qualified Linux x64 runtime.",
-    );
   const directory = options.accountDirectory;
-  if (!isAbsolute(directory)) invalid();
-  const info = await lstat(directory);
-  if (
-    !info.isDirectory() ||
-    info.isSymbolicLink() ||
-    info.uid !== process.getuid!() ||
-    info.mode & 0o077 ||
-    (await readdir(directory)).length
-  )
-    fail(
-      "SETUP_PROFILE_UNSAFE",
-      "Sign-in requires a new private account profile.",
-    );
+  await requireFreshProfile("Codex", directory);
   const env = cliEnvironment();
   env.CODEX_HOME = directory;
   const { path: binary } = await checkedCli(

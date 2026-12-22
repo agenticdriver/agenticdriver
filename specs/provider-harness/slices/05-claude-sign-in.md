@@ -9,8 +9,10 @@ New `src/providers/claude-sign-in.ts`, a method implementation on contract 3:
 - Spawns `claude auth login --claudeai | --console | --sso` with a fresh private
   `CLAUDE_CONFIG_DIR` per attempt. `HOME` is not changed (that would hide macOS
   Keychain logins).
-- A `BROWSER` helper script captures the sign-in URL; the interaction is
-  `browser-code { url }`, allowlisted to `https://` Claude/Anthropic origins.
+- The host relays the link the CLI prints; the interaction is `browser-code { url }`,
+  allowlisted to `https://` Claude/Anthropic origins. (The first plan was a `BROWSER`
+  helper that captures the link. That link returns to a local port, so it only works in a
+  browser on the host; see [choices.md](../choices.md#claude-sign-in-slice-05).)
 - `submit` writes the pasted one-time code to the CLI's stdin. Never logged.
 - Verified by `claude auth status --json`; the reviewed identity is confirmed before
   the account becomes a provider instance.
@@ -27,7 +29,7 @@ New `src/providers/claude-sign-in.ts`, a method implementation on contract 3:
 
 ## What the human can run or see
 The host owner's management panel/desktop (never a consumer app's UI): **Add provider
-→ Claude → Run Claude Code sign-in** shows the binary's own link, accepts the code, then
+→ Claude → Run Claude Code sign-in** (shipped wording: **Sign in with Claude**) shows the binary's own link, accepts the code, then
 shows the verified account (email masked) to confirm. Boundary pending README open
 question 2.
 

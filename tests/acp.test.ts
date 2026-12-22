@@ -33,10 +33,8 @@ import {
   sandboxArguments,
   type HookRecord,
 } from "../src/providers/acp-antigravity.js";
-import {
-  relayTerminalLogin,
-  acpTerminalMethod,
-} from "../src/providers/acp-sign-in.js";
+import { acpTerminalMethod } from "../src/providers/acp-sign-in.js";
+import { relayTerminalLogin } from "../src/providers/terminal-login.js";
 import * as providers from "../src/providers/index.js";
 import { HostProviderConfigSchema } from "../src/provider-config.js";
 import { providerDefinitions } from "../src/provider-definitions.js";
@@ -568,8 +566,12 @@ test("terminal sign-in publishes the allowed URL before asking for the code, and
     const code = "4/0AQSTgQ-example_code";
     const env = acpEnvironment(antigravity, "/p");
     await relayTerminalLogin(
-      { command: process.execPath, args: ["-e", loginChild, "url"], env },
-      ["https://accounts.google.com"],
+      {
+        command: process.execPath,
+        args: ["-e", loginChild, "url"],
+        env,
+        origins: ["https://accounts.google.com"],
+      },
       {
         signal: AbortSignal.timeout(5000),
         interaction(value: ProviderSetupInteraction) {
@@ -603,8 +605,8 @@ test("terminal sign-in without an allowed URL fails without asking for a code", 
         command: process.execPath,
         args: ["-e", loginChild, "none"],
         env: { PATH: process.env.PATH },
+        origins: ["https://accounts.google.com"],
       },
-      ["https://accounts.google.com"],
       {
         signal: AbortSignal.timeout(5000),
         interaction() {

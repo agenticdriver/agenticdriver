@@ -1,17 +1,18 @@
 # Provider sign-in
 
-The desktop and shared provider panel can guide **Codex device-code sign-in** on
-a connected local or remote host. The official native runtime exchanges and
-stores credentials. AgenticDriver receives a device interaction and verified
-account metadata; it does not extract provider tokens or browser cookies.
+The desktop and shared provider panel can guide **Codex** and **Claude Code**
+sign-in on a connected local or remote host. The official native runtime signs in,
+exchanges the code and stores the credentials. AgenticDriver receives a device code
+or a sign-in link and the verified account's metadata; it does not extract provider
+tokens or browser cookies.
 
-Codex device sign-in is included in SDK and desktop RC.2. Other native providers
-retain their existing-session setup until their own integration is qualified. API
-keys use the write-only host credential store. Post-RC.2 source also offers
-[managed Codex installation](provider-runtimes.md) before sign-in on supported
-hosts.
+Codex device sign-in is included in SDK and desktop RC.2; Claude sign-in is later
+source. Other native providers retain their existing-session setup until their own
+integration is qualified. API keys use the write-only host credential store. Hosts can
+also offer [managed CLI copies](provider-runtimes.md), so nothing has to be installed
+by hand before sign-in.
 
-## Connect an account
+## Connect a Codex account
 
 1. Select the intended host, then **Add provider → Codex → Sign in with ChatGPT**.
 2. Name the connection. In **Advanced settings**, select another Codex
@@ -31,6 +32,47 @@ or SSH port forwarding is needed for this method. For remote hosts, the app's
 backend still needs a reachable, certificate-verified HTTPS connection to the
 host. Metadata polling keeps the same attempt visible when the panel refreshes.
 
+## Connect a Claude account
+
+Sign in with your own account, on a host you own.
+
+1. Select the host, then **Add provider → Claude Code → Sign in with Claude**.
+   **More ways to connect** holds single sign-on, an Anthropic Console account and
+   API keys. A Console account bills that organization's API usage, not a subscription.
+2. Choose **Start sign-in**. The host starts the unmodified `claude auth login` in a new
+   private profile, and the panel shows the link Claude Code printed.
+3. Open the link, sign in on Anthropic's page, and copy the code it shows.
+4. Paste the code and choose **Submit code**. The host writes it to Claude Code once.
+   A code that Claude Code refuses ends the attempt; start again for a new one.
+5. After `claude auth status` verifies the account, check it and choose **Confirm
+   account**.
+
+The panel shows links on `claude.ai`, `claude.com`, `platform.claude.com` and
+`console.anthropic.com` only. The host opens no browser of its own: Claude Code would
+send that browser to a local callback port, which a remote user cannot reach. The host
+needs Linux x64, `usage.hostId` and the optional Agent SDK peer, as Claude runs do.
+
+**Or sign in from a terminal on the host.** This needs no panel, and suits a host you
+reach by SSH:
+
+```sh
+mkdir -m 700 -p ~/.local/share/agenticdriver/claude-work
+CLAUDE_CONFIG_DIR=~/.local/share/agenticdriver/claude-work claude auth login
+```
+
+Then add Claude Code with its existing sign-in, and set that absolute path as the
+**Account directory** under **Advanced settings**. Leave `HOME` alone: Claude Code keeps
+some sign-ins in the OS keychain, which a changed home would hide.
+
+**Where this may be offered.** Only in the host owner's own management panel or
+desktop. Never put Claude sign-in in a consumer application's interface: Anthropic does
+not permit third-party products to offer Claude.ai login. AgenticDriver draws no login
+form and never sees a password or token, but relaying the one-time code from a remote
+panel is our own reading of those terms. **Compliance review point:** recheck it
+against Anthropic's current terms before any public release that offers it.
+
+## What every sign-in does
+
 A separate private account directory is created for every attempt. Existing
 shared CLI accounts are never signed out or replaced. Confirmation adds a new
 provider instance with the reviewed account ID; leaving that ID blank in the
@@ -45,7 +87,8 @@ Discover `provider-setup` in `client.protocol().features` and the sign-in
 methods in `management.providerDefinitions`. Both require `manageProviders`.
 A sign-in method has credential owner `native-runtime` and interaction
 `device-code` or `browser-code`; `start` names it by its method ID. Codex
-advertises `codex-device` (`device-code`). The host rejects a method ID it has
+advertises `codex-device` (`device-code`). Claude Code advertises
+`claude-subscription`, `claude-sso` and `claude-console` (`browser-code`). The host rejects a method ID it has
 no handler for. The definition is setup metadata, not proof that the executable
 is installed or the account can authenticate. Hosts without the feature omit
 the sign-in methods; the panel hides them.
@@ -131,7 +174,7 @@ the vendor's native login; the host keeps caller binding, expiry, revision
 checks, cancellation and the per-attempt private directory. Methods may choose a
 shorter lifetime, never a longer one.
 
-The Codex device authentication lifetime is 15 minutes, matching the native flow.
+A sign-in attempt lasts at most 15 minutes, matching the native Codex flow.
 This is credential expiry, **not an inference deadline**. No run, tool or idle
 timeout is introduced. At most four attempts are pending per host and two per
 caller; the host retains at most 32 process-local receipts. Listing metadata
@@ -139,7 +182,7 @@ does not start sign-in, refresh provider credentials, or cancel model runs.
 
 Graceful host shutdown, cancellation, expiry and failed setup stop the owned
 process and remove its unpublished profile. Confirmed profiles remain private
-under `provider-accounts/codex-*` and the committed provider configuration
+under `provider-accounts/<kind>-*` and the committed provider configuration
 references them. The native runtime owns subsequent credential refresh.
 Attempts do not resume after a process crash. A crash can leave an unreferenced
 private profile; reconcile it against the host configuration with the host
@@ -182,6 +225,11 @@ The native contract follows the pinned official
 and [device authentication implementation](https://github.com/openai/codex/blob/rust-v0.157.0/codex-rs/login/src/device_code_auth.rs).
 `account/login/completed` alone is insufficient: the SDK performs a separate
 native `account/read` before offering confirmation.
+
+The Claude flow follows the output of `claude auth login` as
+[observed on 2026-12-22](validation/provider-harness-05-2026-12-22.md). A zero exit alone
+is insufficient there too: `claude auth status --json` must report the account from the
+new profile.
 
 The [dated validation record](validation/provider-sign-in-2026-09-26.md) describes
 historical checks. Its simulated issuer and native harness were removed. New sign-in

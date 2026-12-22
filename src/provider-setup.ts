@@ -6,6 +6,7 @@ import type {
   ManagementSnapshot,
   ProviderManagement,
 } from "./management-types.js";
+import { claudeSignInMethods } from "./providers/claude-sign-in.js";
 import { codexDeviceMethod } from "./providers/codex-sign-in.js";
 import {
   ProviderSetupInteractionSchema,
@@ -23,13 +24,13 @@ const messages: Record<string, string> = {
   SETUP_PROTOCOL_ERROR:
     "The native runtime returned an unsupported sign-in response.",
   SETUP_SIGN_IN_FAILED:
-    "Codex did not verify sign-in. Check provider account requirements before retrying.",
+    "The native runtime did not complete sign-in. Check the pasted code and the account's requirements, then start again.",
   SETUP_PROFILE_UNSAFE:
     "A new private account profile is required. Existing sign-ins are preserved.",
   CLI_UNAVAILABLE:
     "The selected native executable could not be started on this host.",
   CLI_UPGRADE_REQUIRED:
-    "This host's Codex CLI did not pass its version checks. Install or update the managed copy and select it.",
+    "The selected CLI did not pass this host's version checks. Install or update the managed copy and select it.",
   CONFIG_CONFLICT:
     "Host settings changed during sign-in. Refresh and start a new attempt.",
   CONFIG_BUSY:
@@ -38,6 +39,11 @@ const messages: Record<string, string> = {
     "The provider could not be saved. Refresh host settings before retrying.",
   SETUP_EXPIRED: "This sign-in attempt expired. Start a new attempt.",
 };
+/** Every sign-in method a host offers. Each is advertised in `providerDefinitions`. */
+export const signInMethods: readonly SetupMethod[] = [
+  codexDeviceMethod,
+  ...claudeSignInMethods,
+];
 const lifetimeLimit = 15 * 60_000;
 const terminal = (entry: Entry) =>
   ["succeeded", "failed", "cancelled", "expired"].includes(entry.public.phase);
@@ -71,10 +77,10 @@ export async function providerSetup(options: {
   configure: ProviderManagement["configure"];
   /** Pure configuration checks run before any native credential interaction. */
   preflight?(provider: ProviderSetupConfig, revision: string): Promise<void>;
-  /** Sign-in methods this host offers. Each ID must be advertised in `providerDefinitions`. */
+  /** Replaces `signInMethods`, for tests of the attempt lifecycle. */
   methods?: readonly SetupMethod[];
 }): Promise<ProviderSetup> {
-  const methods = options.methods ?? [codexDeviceMethod];
+  const methods = options.methods ?? signInMethods;
   const root = join(options.directory, "provider-accounts");
   await mkdir(root, { recursive: true, mode: 0o700 });
   const info = await lstat(root);

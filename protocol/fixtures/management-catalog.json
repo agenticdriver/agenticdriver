@@ -19,8 +19,15 @@
       "name": "Codex",
       "category": "native",
       "protocol": "Codex app-server",
-      "description": "Connect an existing official Codex CLI account.",
+      "description": "Connect an official Codex CLI account on this host.",
       "methods": [
+        {
+          "id": "codex-device",
+          "label": "Sign in with ChatGPT",
+          "description": "Open the official device page, enter the displayed code, then confirm the verified account. Codex owns the credentials on the selected host.",
+          "interaction": "device-code",
+          "credentialOwner": "native-runtime"
+        },
         {
           "id": "existing-session",
           "label": "Use an existing sign-in",
@@ -29,7 +36,7 @@
           "credentialOwner": "native-runtime"
         }
       ],
-      "requirements": "Use the managed Codex copy, or a Codex CLI installed on this host (0.157.0 or newer) that passes AgenticDriver's version checks. Complete its official sign-in first. Select its executable and account directory under Advanced settings when needed.",
+      "requirements": "Uses the managed Codex copy, or a Codex CLI on this Linux x64 host that passes AgenticDriver's version checks. Device sign-in creates a separate private profile; existing accounts stay unchanged. Your ChatGPT account must allow device-code sign-in.",
       "docsUrl": "https://developers.openai.com/codex/cli/"
     },
     {
@@ -39,6 +46,27 @@
       "protocol": "Claude Agent SDK",
       "description": "Connect Claude Code with an existing sign-in or explicit API billing.",
       "methods": [
+        {
+          "id": "claude-subscription",
+          "label": "Sign in with Claude",
+          "description": "Use a Claude subscription. Open the link Claude Code gives, then paste the code it shows. Claude Code owns the credentials on the selected host.",
+          "interaction": "browser-code",
+          "credentialOwner": "native-runtime"
+        },
+        {
+          "id": "claude-sso",
+          "label": "Sign in with single sign-on",
+          "description": "Use a work account your organization manages through SSO. Open the link Claude Code gives, then paste the code it shows. Claude Code owns the credentials on the selected host.",
+          "interaction": "browser-code",
+          "credentialOwner": "native-runtime"
+        },
+        {
+          "id": "claude-console",
+          "label": "Sign in with Anthropic Console",
+          "description": "Model calls use that organization's API billing, not a subscription. Open the link Claude Code gives, then paste the code it shows. Claude Code owns the credentials on the selected host.",
+          "interaction": "browser-code",
+          "credentialOwner": "native-runtime"
+        },
         {
           "id": "existing-session",
           "label": "Use an existing sign-in",
@@ -61,7 +89,7 @@
           "credentialOwner": "host"
         }
       ],
-      "requirements": "Use the managed Claude Code copy, or one installed on this host (2.1.282 or newer) that passes AgenticDriver's version checks, with the optional @anthropic-ai/claude-agent-sdk@0.3.282 peer. Choose an existing sign-in or a separate API-key connection; saving does not test a model, and a model listing is not a live execution test. Subscription use in third-party products is subject to the provider's supported integration terms.",
+      "requirements": "Uses the managed Claude Code copy, or a Claude Code on this Linux x64 host that passes AgenticDriver's version checks, with the optional @anthropic-ai/claude-agent-sdk@0.3.282 peer. Claude Code signs in to a new private profile and keeps the credentials; existing accounts stay unchanged. Sign in here only on a host you own. Subscription use in third-party products is subject to the provider's supported integration terms.",
       "docsUrl": "https://code.claude.com/docs/en/agent-sdk/overview"
     },
     {

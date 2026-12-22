@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { CodexProviderConfigSchema } from "./provider-config.js";
+import {
+  ClaudeProviderConfigSchema,
+  CodexProviderConfigSchema,
+} from "./provider-config.js";
 
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
 /** A sign-in method ID advertised in `providerDefinitions`. */
@@ -22,12 +25,19 @@ const browserUrl = z
       return false;
     }
   });
-export const ProviderSetupConfigSchema = CodexProviderConfigSchema.omit({
-  accountDirectory: true,
-}).extend({
+const signInConfig = {
   accountId: CodexProviderConfigSchema.shape.id,
   binary: z.string().min(1).max(4096).optional(),
-});
+};
+/** The connection a sign-in creates. The host supplies its new account directory. */
+export const ProviderSetupConfigSchema = z.discriminatedUnion("kind", [
+  CodexProviderConfigSchema.omit({ accountDirectory: true }).extend(
+    signInConfig,
+  ),
+  ClaudeProviderConfigSchema.omit({ accountDirectory: true }).extend(
+    signInConfig,
+  ),
+]);
 export type ProviderSetupConfig = z.infer<typeof ProviderSetupConfigSchema>;
 export const ProviderSetupRequestSchema = z.discriminatedUnion("action", [
   z

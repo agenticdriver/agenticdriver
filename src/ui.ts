@@ -8,6 +8,7 @@ import type { ProviderPanelState, PanelRequest } from "./panel.js";
 import type {
   HostProviderConfig,
   ConfigureProvider,
+  ProviderConnectionMethod,
   ProviderDefinition,
 } from "./management-types.js";
 import type { ProviderInfo } from "./types.js";
@@ -923,15 +924,13 @@ export function registerProviderPanel(
       if (action === "setup-method") {
         this.setupMethod = button.dataset.method!;
         if (this.draft?.kind === "claude-code") {
-          if (
-            this.setupMethod === "existing-session" &&
-            "apiKeyRef" in this.draft
-          ) {
+          const usesKey = ["api-key", "secret-reference"].includes(
+            this.setupMethod,
+          );
+          if (!usesKey && "apiKeyRef" in this.draft) {
             const { apiKeyRef: _credential, ...session } = this.draft;
             this.draft = session;
-          } else if (
-            ["api-key", "secret-reference"].includes(this.setupMethod)
-          ) {
+          } else if (usesKey) {
             const connection = { ...this.draft };
             if ("accountDirectory" in connection)
               delete connection.accountDirectory;
@@ -985,7 +984,9 @@ export function registerProviderPanel(
           if (
             !this.state?.setup ||
             !this.state.management ||
-            this.draft.kind !== "codex"
+            (this.draft.kind !== "codex" &&
+              this.draft.kind !== "claude-code") ||
+            "apiKeyRef" in this.draft
           )
             throw new Error("This host does not offer that sign-in method.");
           const { accountDirectory: _shared, ...provider } = this.draft;
@@ -1273,9 +1274,7 @@ export function registerProviderPanel(
         .map((p) => ({
           ...p,
           methods: p.methods.filter(
-            (m) =>
-              !signInInteractions.has(m.interaction) ||
-              (Boolean(this.state?.setup) && p.kind === "codex"),
+            (m) => !signInInteractions.has(m.interaction) || this.state?.setup,
           ),
         }));
     }
@@ -1316,7 +1315,7 @@ export function registerProviderPanel(
             : (statuses[a.phase] ?? a.phase);
           return `<article class="setup-card"><div class="eyebrow">${escape(a.name)} · ${escape(this.state?.connection?.label ?? "Connected host")}</div><h4>${escape(heading)}</h4>${device ? `<p>Open the official ChatGPT page and enter this code:</p><pre class="command" aria-label="Device sign-in code">${escape(device.userCode)}</pre><a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open ChatGPT sign-in ↗</a><p class="hint">Sign in only if you started this connection. Return here to confirm the verified account.</p>` : ""}${browser ? this.browserCode(a.id, browser.url) : ""}${
             a.phase === "ready" && a.account
-              ? `<p><strong>ChatGPT account</strong> · ${escape(a.account.plan)}</p>${this.identity(
+              ? `<p><strong>${escape(this.accountName(a.method))}</strong> · ${escape(a.account.plan)}</p>${this.identity(
                   `setup:${a.id}`,
                   [
                     ["Email", a.account.email],
@@ -1327,6 +1326,16 @@ export function registerProviderPanel(
           }${a.error ? `<p class="notice error" role="alert">${escape(a.error.message)}</p>` : ""}${active ? `<div class="footer"><span class="hint">Sign-in expires ${escape(new Date(a.expiresAt).toLocaleTimeString())} · Existing accounts stay connected.</span><button data-action="setup-cancel" data-id="${escape(a.id)}" ${this.busy ? "disabled" : ""}>Cancel sign-in</button></div>` : `<p class="hint">${a.phase === "succeeded" ? "Account verified. No model was run and application permissions stay unchanged." : "You can start a new attempt from Add provider."}</p>`}</article>`;
         })
         .join("")}</section>`;
+    }
+    private accountName(method: string): string {
+      const kind = this.definitions().find((d) =>
+        d.methods.some((m) => m.id === method),
+      )?.kind;
+      return (
+        { codex: "ChatGPT account", "claude-code": "Claude account" }[
+          kind ?? ""
+        ] ?? "Account"
+      );
     }
     private browserCode(id: string, url: string): string {
       let parsed: URL;
@@ -1441,12 +1450,24 @@ export function registerProviderPanel(
       if (!definition)
         return '<div class="notice">This provider is no longer advertised by the host. Refresh to load current setup options.</div>';
       const method = definition.methods.find((m) => m.id === this.setupMethod);
-      const methods = definition.methods
-        .map(
-          (m) =>
-            `<button class="method-choice ${m.id === this.setupMethod ? "chosen" : ""}" data-action="setup-method" data-method="${escape(m.id)}" aria-pressed="${m.id === this.setupMethod}" ${!setupInteractions.has(m.interaction) ? "disabled" : ""}><strong>${escape(m.label)}</strong><span class="small muted">${escape(m.description)}</span>${!setupInteractions.has(m.interaction) ? '<span class="hint">Requires a newer panel</span>' : ""}</button>`,
-        )
-        .join("");
+      const choices = (methods: ProviderConnectionMethod[]) =>
+        methods
+          .map(
+            (m) =>
+              `<button class="method-choice ${m.id === this.setupMethod ? "chosen" : ""}" data-action="setup-method" data-method="${escape(m.id)}" aria-pressed="${m.id === this.setupMethod}" ${!setupInteractions.has(m.interaction) ? "disabled" : ""}><strong>${escape(m.label)}</strong><span class="small muted">${escape(m.description)}</span>${!setupInteractions.has(m.interaction) ? '<span class="hint">Requires a newer panel</span>' : ""}</button>`,
+          )
+          .join("");
+      // An account sign-in and the existing one come first; other ways stay one click away.
+      const signIn = definition.methods.find((m) =>
+        signInInteractions.has(m.interaction),
+      );
+      const main = signIn
+        ? definition.methods.filter(
+            (m) => m === signIn || m.interaction === "external",
+          )
+        : definition.methods;
+      const more = definition.methods.filter((m) => !main.includes(m));
+      const methods = `<div class="method-list" aria-label="Connection methods">${choices(main)}</div>${more.length ? `<details class="advanced" ${more.some((m) => m.id === this.setupMethod) ? "open" : ""}><summary>More ways to connect</summary><div class="method-list">${choices(more)}</div></details>` : ""}`;
       let fields = this.field(
         "Connection name",
         "name",
@@ -1483,7 +1504,9 @@ export function registerProviderPanel(
             "Account directory",
             "accountDirectory",
             "accountDirectory" in p ? p.accountDirectory : undefined,
-            "Absolute path to the signed-in account on this host.",
+            p.kind === "claude-code"
+              ? "Absolute path to a signed-in account on this host. Create one in a terminal there with CLAUDE_CONFIG_DIR=<path> claude auth login."
+              : "Absolute path to the signed-in account on this host.",
           );
         if (p.kind === "codex")
           advanced += this.field(
@@ -1541,7 +1564,7 @@ export function registerProviderPanel(
           : method?.credentialOwner === "host"
             ? "Credentials are resolved privately by the connected host."
             : "No credentials are needed.";
-      return `${host}<div class="row setup-title"><div><span class="eyebrow">${escape(categories[definition.category])}</span><h4 tabindex="-1" data-field="method-heading">${escape(definition.name)}</h4><span class="hint">${escape(definition.protocol)}</span></div><button data-action="back-providers">Change provider</button></div><div class="method-list" aria-label="Connection methods">${methods}</div>${this.runtimeCard(p.kind)}${definition.requirements ? `<div class="notice">${escape(definition.requirements)}</div>` : ""}<p class="hint">${owner} ${helpLink(definition.docsUrl)}</p><div class="group">${fields}</div><details class="advanced"><summary>Advanced settings</summary><div class="group">${advanced}</div></details><div class="notice">All models are allowed by default for this instance. You can add connection overrides in Models. Application execution grants stay separate. ${signInInteractions.has(method?.interaction ?? "") ? "Sign-in verifies the account; models remain untested until you explicitly run them." : "Saving does not run a model or verify account access."}</div><div class="footer"><button data-action="cancel-add">Cancel</button><button class="primary" data-action="connect-provider" ${this.busy || !method || !setupInteractions.has(method.interaction) ? "disabled" : ""}>${this.busy ? "Saving…" : signInInteractions.has(method?.interaction ?? "") ? "Start sign-in" : "Save connection"}</button></div>`;
+      return `${host}<div class="row setup-title"><div><span class="eyebrow">${escape(categories[definition.category])}</span><h4 tabindex="-1" data-field="method-heading">${escape(definition.name)}</h4><span class="hint">${escape(definition.protocol)}</span></div><button data-action="back-providers">Change provider</button></div>${methods}${this.runtimeCard(p.kind)}${definition.requirements ? `<div class="notice">${escape(definition.requirements)}</div>` : ""}<p class="hint">${owner} ${helpLink(definition.docsUrl)}</p><div class="group">${fields}</div><details class="advanced"><summary>Advanced settings</summary><div class="group">${advanced}</div></details><div class="notice">All models are allowed by default for this instance. You can add connection overrides in Models. Application execution grants stay separate. ${signInInteractions.has(method?.interaction ?? "") ? "Sign-in verifies the account; models remain untested until you explicitly run them." : "Saving does not run a model or verify account access."}</div><div class="footer"><button data-action="cancel-add">Cancel</button><button class="primary" data-action="connect-provider" ${this.busy || !method || !setupInteractions.has(method.interaction) ? "disabled" : ""}>${this.busy ? "Saving…" : signInInteractions.has(method?.interaction ?? "") ? "Start sign-in" : "Save connection"}</button></div>`;
     }
     private runtime(provider?: ProviderInfo) {
       if (this.adding && this.state?.management?.providerDefinitions)

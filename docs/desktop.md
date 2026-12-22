@@ -75,7 +75,7 @@ their freshness/failure state in Usage; read availability does not enable ingest
 
 1. The app starts a separate empty local host with a stable loopback endpoint.
    Add a provider in **Providers**, using an existing official native session,
-   [owned Codex device sign-in](provider-sign-in.md), a write-only API key or an
+   [owned Codex or Claude sign-in](provider-sign-in.md), a write-only API key or an
    explicitly selected compatible gateway.
 2. In **Connections**, name the application, review its provider access and
    lifetime, choose where its backend will connect, then create a one-use invitation. Paste it into the application's

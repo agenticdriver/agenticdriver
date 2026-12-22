@@ -54,6 +54,7 @@ const codexCli = cli.extend({
   applicationTools: z.literal("mcp").optional(),
 });
 export const CodexProviderConfigSchema = codexCli;
+export const ClaudeProviderConfigSchema = claudeCli;
 export const HostProviderConfigSchema = z.union([
   api,
   cli,

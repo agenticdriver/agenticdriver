@@ -93,7 +93,7 @@ func validSetupRequest(r ProviderSetupRequest) bool {
 		return setupUUID.MatchString(r.ID) && r.Provider == nil && r.Revision == "" && r.Method == "" && len(r.Code) <= 2048 && setupSubmitted.MatchString(r.Code)
 	case "start":
 		p := r.Provider
-		return r.ID == "" && r.Code == "" && setupMethod.MatchString(r.Method) && managementRevision.MatchString(r.Revision) && p != nil && p.Kind == "codex" && setupInstance.MatchString(p.ID) && setupInstance.MatchString(p.AccountID) && len(p.Name) <= 100 && len(p.Binary) <= 4096 && (p.Models == nil || len(*p.Models) <= 1000) && (p.ApplicationTools == "" || p.ApplicationTools == "mcp")
+		return r.ID == "" && r.Code == "" && setupMethod.MatchString(r.Method) && managementRevision.MatchString(r.Revision) && p != nil && (p.Kind == "codex" || p.Kind == "claude-code" && p.ReasoningEffort == "") && setupInstance.MatchString(p.ID) && setupInstance.MatchString(p.AccountID) && len(p.Name) <= 100 && len(p.Binary) <= 4096 && (p.Models == nil || len(*p.Models) <= 1000) && (p.ApplicationTools == "" || p.ApplicationTools == "mcp")
 	}
 	return false
 }
