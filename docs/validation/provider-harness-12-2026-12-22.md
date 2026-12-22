@@ -89,6 +89,9 @@ and one after the rollback, all completed. Codex 0.157.0: 8,053 in / 168 out and
 
 No CLI process was left at the end.
 
+The SDK pack predates one later fix (`632570d`): a status read could show a finished
+attempt beside the state from before it. It changes only how status is assembled.
+
 ## Checks without an account (workstation)
 
 | Binary | Result |
