@@ -366,8 +366,8 @@ Rationale, rejected alternatives and the T3 Code research are in [choices.md](ch
 - No OS-sandbox claim for workspace mode.
 - Workspace mode and application tools are mutually exclusive per run in this ladder;
   workspace runs are not eligible for detached jobs.
-- No runtime `npx`/`uvx` fetching, no automatic upgrades, no managed installs for ACP
-  agents in this ladder.
+- No runtime `npx`/`uvx` fetching. Only the private managed copies from slice 12 are
+  installed or upgraded, never a machine-installed CLI.
 - Gemini CLI untouched except that it becomes the sole occupant of `local-cli.ts`.
 - Remote reachability (HashConnect, AD-015) is a separate track; requirements were sent
   to the HashConnect thread on 2026-12-21.

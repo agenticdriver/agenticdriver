@@ -339,3 +339,71 @@ it. Otherwise choose between 1 and 3.
   weakens its write rules when nested namespaces are allowed, which Codex needs. Plain
   bubblewrap already ships for Antigravity, and Codex 0.157.0's sandbox was shown to
   nest inside it (tested with `codex sandbox`, not `app-server`).
+
+## Managed runtimes (slice 12)
+
+Read and measured on 2026-12-22 from `openai/codex` tags `rust-v0.157.0` and
+`rust-v0.179.0`, the vendors' release channels, and the released binaries with empty
+homes and no account.
+
+### Codex 0.157.0 → 0.179.0, for what our adapter relies on
+
+| Area | Change | Effect here |
+|---|---|---|
+| Server requests | No new type. `currentTime/read` is gone; the result type of `item/tool/call` was renamed | The three relayed approval methods are unchanged. Everything else is still refused with `-32601` and ends the run |
+| Approvals | Command approvals can carry the kind `HumanCommand`, only for clients that declare a capability we do not. A sandbox retry keeps the item id and has its own `approvalId` | The mapper already prefers `approvalId` |
+| `thread/start` | Adds `useSearchMcp`, `daybreakProgramPropagationEnrolled` and `isolatedDynamicTools` | Not sent |
+| `turn/start` | Adds `parentTurnId`, `rootTurnId` and a client-metadata patch. `environments: []` still "disables environment access for this turn" | Unchanged |
+| Items and events | Timestamps, `moderation` on agent messages, `sandboxType` on commands, `environmentId` on MCP calls, `contentTokenCount` on completion | Additive; ignored |
+| Settings | Every setting in our list is still accepted under `--strict-config`. `features.memory_tool` prints a deprecation notice | Unchanged |
+| **Tool inventory** | **`environments: []` no longer removes `apply_patch`, and MCP resource tools are listed without any server** (`core/src/tools/spec_plan.rs`; the `has_environment()` guard is gone) | **The restricted inventory control failed.** See below |
+
+**The failing control and the answer.** With our 0.157.0 settings, 0.179.0 advertises
+`apply_patch` to every bundled model. A call has no environment to act on, but the
+inventory was no longer the documented one. Two settings, accepted by both versions,
+restore it: `features.code_mode.excluded_tool_namespaces=["functions"]` removes all
+native tools from the JavaScript cell, and `features.code_mode_only=true` removes
+direct native tools. They apply to restricted runs only; workspace mode needs the
+native tools.
+
+The one visible change: models that used direct tools (gpt-5.5) had an empty inventory
+on 0.157.0 and now have the empty JavaScript cell and its `wait`, the same documented
+utilities `gpt-6-luna` always had. The cell has no file, network or process access and
+no nested tool. `isolatedDynamicTools` would remove even that, but it forbids MCP and
+injected history and needs replaced base instructions, so tool runs could not use it.
+
+### What we install
+
+- **Codex: the `codex-package` archive, not the bare binary.** The bare archive lacks
+  `codex-code-mode-host`. Without it, models that only use the JavaScript cell have no
+  working tools, including the owned application tool.
+- **Claude: the manifest's signature is verified.** Anthropic publishes the release key
+  (fingerprint `31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`). The public key is in the
+  source, and the OpenPGP signature is checked with Node's crypto, so hosts need no
+  `gpg`. A rotated key fails closed until an AgenticDriver release carries the new one.
+- **Agent SDK 0.3.282 stays pinned.** It drives 2.1.355 with the same restricted
+  controls: identical arguments, and an empty tool, command and memory inventory.
+  Anthropic's manifest lists newer SDK releases as tested with 2.1.355 (0.3.321 to
+  0.3.354), so our own check is the evidence, not the vendor's list.
+- **Antigravity cannot use its managed copy yet.** The live adapter relies on 1.5.1's
+  print mode and stays pinned to it. The managed copy waits for the slice 08 cutover.
+
+### Checks without a prompt
+
+- **Codex's inventory is read from its own rollout trace**, with the model address set
+  to a closed local port. A local HTTP listener would be simpler to read, but it would
+  be a stand-in model server. If a later version drops the trace, the check fails and
+  the old version stays.
+- **Every inventory check has a control pass** in which the forbidden tools must
+  appear. A renamed field would otherwise look like an empty inventory.
+- **One check owner for managed and machine-installed CLIs**, cached by file identity.
+
+### Smaller choices
+
+- `configure` was added to the spec's request actions, for the automatic-updates switch.
+- Turning automatic updates off also turns repair off: both install without being asked.
+- A rolled-back-from version is not reinstalled automatically. **Update now** clears that.
+- Provider settings store the `active` path. Adapters resolve it once when a run starts,
+  so an update cannot change the version under a run.
+- `INVALID_CLI_OUTPUT` triggers repair; `CLI_POLICY_VIOLATION` does not. The second is
+  usually a model or an account at work, not a version.
