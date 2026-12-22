@@ -42,7 +42,7 @@ was denied by the client, and nothing outside the folder changed.
 ## The prompts
 
 The brief (committed in
-[`scripts/qualify-workspace-mode.mjs`](../../scripts/qualify-workspace-mode.mjs))
+`scripts/qualify-workspace-mode.mjs` (since replaced by [`qualify-sandboxed-mode.mjs`](../../scripts/qualify-sandboxed-mode.mjs)))
 asks for five names for a volunteer-run tool library in Bristol that is adding
 repair-cafe sessions. It sets the audience, tone, sign and web-address
 constraints, words to avoid, and the deliverable: name, rationale, strapline and

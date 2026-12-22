@@ -50,7 +50,7 @@ returned a catalog (13 and 17 models, including the selected one). No model ran 
 ## Restricted runs on the current versions
 
 Scripts: [`qualify-claude-agent.mjs`](../../scripts/qualify-claude-agent.mjs) (used for
-both CLIs) and [`qualify-workspace-mode.mjs`](../../scripts/qualify-workspace-mode.mjs).
+both CLIs) and `qualify-workspace-mode.mjs` (since replaced by [`qualify-sandboxed-mode.mjs`](../../scripts/qualify-sandboxed-mode.mjs)).
 Prompts are the ones in the [slice 06](provider-harness-06-2026-12-21.md) and
 [slice 03](provider-harness-03-2026-12-21.md) notes: a literature question over Lewis et
 al. 2005.11401 and Liu et al. 2307.03172, a follow-up, filing one evidence note with
