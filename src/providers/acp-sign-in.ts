@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { DriverError } from "../errors.js";
 import type { SetupMethod, SetupMethodContext } from "../setup-types.js";
 import type { AcpAuthMethod, AcpRegistryEntry } from "./acp-registry.js";
@@ -65,6 +66,26 @@ async function freshProfile(
     );
 }
 
+/** An account that landed outside the profile, such as in a shared keyring, is refused. */
+export async function requireProfileAccount(
+  entry: AcpRegistryEntry,
+  profile: string,
+) {
+  if (!entry.accountFiles) return;
+  for (const file of entry.accountFiles)
+    if (
+      await lstat(join(profile, file)).then(
+        (info) => info.isFile() && info.size > 0,
+        () => false,
+      )
+    )
+      return;
+  fail(
+    "SETUP_SIGN_IN_FAILED",
+    `${entry.name} did not keep this account in its own profile.`,
+  );
+}
+
 /** Antigravity's `agy acp --login`, and any other registry `terminal` method. */
 export function acpTerminalMethod(
   entry: AcpRegistryEntry,
@@ -100,6 +121,7 @@ export function acpTerminalMethod(
         await sandbox.close();
       }
       context.verifying();
+      await requireProfileAccount(entry, profile);
       return acpVerifyAccount(entry, binary, profile, context.signal);
     },
   };
@@ -147,6 +169,7 @@ export function acpAgentMethod(
         await sandbox.close();
       }
       context.verifying();
+      await requireProfileAccount(entry, profile);
       return acpVerifyAccount(entry, binary, profile, context.signal);
     },
   };

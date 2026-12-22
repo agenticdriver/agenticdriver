@@ -20,7 +20,7 @@ import {
   claudeApiEnvironment,
   withoutUpdater,
 } from "./claude-api-environment.js";
-import { claudeCliFailure } from "./claude-cli-errors.js";
+import { claudeCliFailure, claudeLimitReset } from "./claude-cli-errors.js";
 import { checkedCli, controlFailed, type CliRule } from "./cli-check.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
 import { claudeAccount, cliVersion } from "./connection-metadata.js";
@@ -733,6 +733,7 @@ export function createClaudeStream(
 ) {
   let proposalUsage: Usage | undefined;
   let initialized = false;
+  let limitResetsAt: string | undefined;
   let finalResult: Message | undefined,
     partialMessage = false,
     text = "";
@@ -789,7 +790,8 @@ export function createClaudeStream(
         !initialized
       )
         policyViolation();
-      const failure = claudeCliFailure(event);
+      limitResetsAt = claudeLimitReset(event) ?? limitResetsAt;
+      const failure = claudeCliFailure(event, limitResetsAt);
       if (failure) throw failure;
       if (event.type === "stream_event") {
         const part = object(event.event);

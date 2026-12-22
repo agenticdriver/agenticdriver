@@ -6,9 +6,20 @@ export class DriverError extends Error {
     message: string,
     public readonly retryable = false,
     public readonly outcome?: "uncertain",
+    /** Only with `RATE_LIMITED`. See `ErrorInfo`. */
+    public readonly limit?: Pick<ErrorInfo, "resetsAt" | "alternatives">,
   ) {
     super(message);
     this.name = "DriverError";
+  }
+  static from({ code, message, retryable, outcome, ...limit }: ErrorInfo) {
+    return new DriverError(
+      code,
+      message,
+      retryable,
+      outcome,
+      Object.keys(limit).length ? limit : undefined,
+    );
   }
   toJSON(): ErrorInfo {
     return {
@@ -16,6 +27,7 @@ export class DriverError extends Error {
       message: this.message,
       retryable: this.retryable,
       ...(this.outcome ? { outcome: this.outcome } : {}),
+      ...this.limit,
     };
   }
 }

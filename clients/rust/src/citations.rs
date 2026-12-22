@@ -14,6 +14,8 @@ pub fn validate_source_citations(
         Error::Driver(DriverError {
         code: "INVALID_CITATION".into(), message: "The draft has a missing, malformed or unknown source citation. Review it before acceptance; no correction or retry was attempted.".into(),
         retryable: false, outcome: None,
+        resets_at: None,
+        alternatives: None,
     })
     };
     while let Some(start) = remaining.find("[source:") {

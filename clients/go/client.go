@@ -30,6 +30,10 @@ type Error struct {
 	Message   string `json:"message"`
 	Retryable bool   `json:"retryable"`
 	Outcome   string `json:"outcome,omitempty"`
+	// ResetsAt and Alternatives come only with RATE_LIMITED. Alternatives are the caller's
+	// other granted connections for the same provider; ask the user before switching.
+	ResetsAt     string   `json:"resetsAt,omitempty"`
+	Alternatives []string `json:"alternatives,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }

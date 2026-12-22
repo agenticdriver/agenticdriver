@@ -23,15 +23,15 @@
       "methods": [
         {
           "id": "codex-device",
-          "label": "Sign in with ChatGPT",
-          "description": "Open the official device page, enter the displayed code, then confirm the verified account. Codex owns the credentials on the selected host.",
+          "label": "Add a separate ChatGPT account",
+          "description": "Open the official device page, enter the displayed code, then confirm the verified account. Codex keeps it in a new private profile; the existing sign-in on this host stays unchanged.",
           "interaction": "device-code",
           "credentialOwner": "native-runtime"
         },
         {
           "id": "existing-session",
-          "label": "Use an existing sign-in",
-          "description": "Use the official runtime's signed-in account on this host. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
+          "label": "Use the existing sign-in on this host",
+          "description": "Use the account the official runtime is already signed in to. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
           "interaction": "external",
           "credentialOwner": "native-runtime"
         }
@@ -48,29 +48,29 @@
       "methods": [
         {
           "id": "claude-subscription",
-          "label": "Sign in with Claude",
-          "description": "Use a Claude subscription. Open the link Claude Code gives, then paste the code it shows. Claude Code owns the credentials on the selected host.",
+          "label": "Add a separate Claude account",
+          "description": "Uses a Claude subscription. Open the link Claude Code gives, then paste the code it shows. Claude Code keeps it in a new private profile; the existing sign-in on this host stays unchanged.",
           "interaction": "browser-code",
           "credentialOwner": "native-runtime"
         },
         {
           "id": "claude-sso",
-          "label": "Sign in with single sign-on",
-          "description": "Use a work account your organization manages through SSO. Open the link Claude Code gives, then paste the code it shows. Claude Code owns the credentials on the selected host.",
+          "label": "Add a work account with single sign-on",
+          "description": "For an organization that manages Claude accounts through SSO. Open the link Claude Code gives, then paste the code it shows. Claude Code keeps it in a new private profile; the existing sign-in on this host stays unchanged.",
           "interaction": "browser-code",
           "credentialOwner": "native-runtime"
         },
         {
           "id": "claude-console",
-          "label": "Sign in with Anthropic Console",
-          "description": "Model calls use that organization's API billing, not a subscription. Open the link Claude Code gives, then paste the code it shows. Claude Code owns the credentials on the selected host.",
+          "label": "Add an Anthropic Console account",
+          "description": "Model calls use that organization's API billing, not a subscription. Open the link Claude Code gives, then paste the code it shows. Claude Code keeps it in a new private profile; the existing sign-in on this host stays unchanged.",
           "interaction": "browser-code",
           "credentialOwner": "native-runtime"
         },
         {
           "id": "existing-session",
-          "label": "Use an existing sign-in",
-          "description": "Use the official runtime's signed-in account on this host. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
+          "label": "Use the existing sign-in on this host",
+          "description": "Use the account the official runtime is already signed in to. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
           "interaction": "external",
           "credentialOwner": "native-runtime"
         },
@@ -101,8 +101,8 @@
       "methods": [
         {
           "id": "existing-session",
-          "label": "Use an existing sign-in",
-          "description": "Use the official runtime's signed-in account on this host. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
+          "label": "Use the existing sign-in on this host",
+          "description": "Use the account the official runtime is already signed in to. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
           "interaction": "external",
           "credentialOwner": "native-runtime"
         }
@@ -119,8 +119,8 @@
       "methods": [
         {
           "id": "existing-session",
-          "label": "Use an existing sign-in",
-          "description": "Use the official runtime's signed-in account on this host. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
+          "label": "Use the existing sign-in on this host",
+          "description": "Use the account the official runtime is already signed in to. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
           "interaction": "external",
           "credentialOwner": "native-runtime"
         }

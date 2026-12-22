@@ -10,7 +10,7 @@ import {
   type ProviderSetupSnapshot,
 } from "./setup-types.js";
 import type { ProviderInfo } from "./types.js";
-import type { ProviderPresentation } from "./catalog.js";
+import type { ProviderPresentation, QuotaPresentation } from "./catalog.js";
 import {
   ProviderRuntimeKindSchema,
   ProviderRuntimeRequestSchema,
@@ -30,6 +30,8 @@ export interface ProviderPanelState {
   /** One entry per managed kind. */
   runtimes?: ProviderRuntimeInfo[];
   presentations?: Record<string, ProviderPresentation>;
+  /** Present when the application supplies usage. A connection without an entry is unknown. */
+  usage?: Record<string, QuotaPresentation>;
   canConnect: boolean;
   canDisconnect: boolean;
   canInvite: boolean;
@@ -82,6 +84,15 @@ export interface ProviderPanelOptions {
   ):
     | Record<string, ProviderPresentation>
     | Promise<Record<string, ProviderPresentation>>;
+  /**
+   * Each connection's remaining usage: the exact Usagestat `accountLimits` lookup
+   * through `quotaPresentation()`. Leave out connections whose usage is unknown.
+   */
+  usage?(
+    providers: ProviderInfo[],
+  ):
+    | Record<string, QuotaPresentation>
+    | Promise<Record<string, QuotaPresentation>>;
 }
 /** Mount behind the consuming application's existing settings authorization and CSRF checks. */
 export function providerPanel(options: ProviderPanelOptions) {
@@ -132,6 +143,14 @@ export function providerPanel(options: ProviderPanelOptions) {
       ),
       ...(options.presentations
         ? { presentations: await options.presentations(providers) }
+        : {}),
+      ...(options.usage
+        ? {
+            // Usage is a separate service; its failure never hides the connections.
+            usage: await Promise.resolve(providers)
+              .then(options.usage)
+              .catch(() => ({})),
+          }
         : {}),
     };
   }

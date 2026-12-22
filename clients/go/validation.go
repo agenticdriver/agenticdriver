@@ -58,6 +58,23 @@ func errorValid(data []byte) bool {
 			return false
 		}
 	}
+	if resets, present := value["resetsAt"]; present {
+		text, _ := stringValue(resets)
+		if _, err := time.Parse(time.RFC3339Nano, text); err != nil {
+			return false
+		}
+	}
+	if alternatives, present := value["alternatives"]; present {
+		var ids []string
+		if json.Unmarshal(alternatives, &ids) != nil || ids == nil || len(ids) > 100 {
+			return false
+		}
+		for _, id := range ids {
+			if id == "" || len(id) > 128 {
+				return false
+			}
+		}
+	}
 	return ok && stringField(value, "code", false) && stringField(value, "message", true) && boolValue(value["retryable"])
 }
 

@@ -47,7 +47,10 @@ def valid_usage(value):
 
 def valid_error(value):
     return (isinstance(value, dict) and text(value.get("code")) and text(value.get("message"), True)
-            and type(value.get("retryable")) is bool and ("outcome" not in value or value["outcome"] == "uncertain"))
+            and type(value.get("retryable")) is bool and ("outcome" not in value or value["outcome"] == "uncertain")
+            and ("resetsAt" not in value or valid_timestamp(value["resetsAt"]))
+            and ("alternatives" not in value or (isinstance(value["alternatives"], list) and len(value["alternatives"]) <= 100
+                 and all(text(v) and len(v) <= 128 for v in value["alternatives"]))))
 
 
 def valid_result(value, request, run_id=None):

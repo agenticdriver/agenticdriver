@@ -6,7 +6,7 @@ import {
 import { abortable, DriverError } from "../errors.js";
 import { readLimited, secureBaseUrl } from "../security.js";
 import { readSse } from "../client.js";
-import { fetchWithSafeRetries } from "./retry.js";
+import { fetchWithSafeRetries, retryAfter } from "./retry.js";
 import type {
   JsonObject,
   ProviderInfo,
@@ -149,10 +149,17 @@ export function streamTransport(
           : response.status === 429
             ? "RATE_LIMITED"
             : "PROVIDER_ERROR";
+      const wait =
+        code === "RATE_LIMITED" ? retryAfter(response.headers) : undefined;
       throw new DriverError(
         code,
         `The provider returned HTTP ${response.status}.`,
         response.status === 429 || response.status >= 500,
+        undefined,
+        // Bounded: a hint beyond a year is not a reset time.
+        wait != null && wait < 365 * 86_400_000
+          ? { resetsAt: new Date(Date.now() + wait).toISOString() }
+          : undefined,
       );
     }
     if (

@@ -498,10 +498,12 @@ test("agent environments inherit nothing and carry at most the one injected cred
     const allowed = new Set([
       ...antigravity.environment,
       "AGY_CLI_DISABLE_AUTO_UPDATE",
+      "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
       "GEMINI_HOME",
     ]);
     for (const key of Object.keys(env)) assert.ok(allowed.has(key), key);
     assert.equal(env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+    assert.equal(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
     assert.equal(env.GEMINI_HOME, "/private/profile");
     assert.equal(env.PATH, process.env.PATH);
     throwsCode(
@@ -525,8 +527,10 @@ test("agent environments inherit nothing and carry at most the one injected cred
       value: "chosen-secret",
     });
     assert.equal(injected.EXAMPLE_API_KEY, "chosen-secret");
-    const secretLike = Object.keys(injected).filter((k) =>
-      /KEY|TOKEN|SECRET/.test(k),
+    // The registry's own switches carry no secret; the schema allows them only 0/1 values.
+    const secretLike = Object.keys(injected).filter(
+      (k) =>
+        !Object.hasOwn(keyed.fixedEnvironment, k) && /KEY|TOKEN|SECRET/.test(k),
     );
     assert.deepEqual(secretLike, ["EXAMPLE_API_KEY"]);
     assert.equal(acpEnvironment(keyed, "/p").EXAMPLE_API_KEY, undefined);

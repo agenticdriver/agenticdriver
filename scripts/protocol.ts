@@ -272,6 +272,19 @@ const schemas = {
         description:
           "Effects may have occurred; reconcile them before any replacement operation.",
       },
+      resetsAt: {
+        type: "string",
+        format: "date-time",
+        description:
+          "RATE_LIMITED only: when the vendor says the allowance recovers. Absent when unknown.",
+      },
+      alternatives: {
+        type: "array",
+        maxItems: 100,
+        items: { type: "string", minLength: 1, maxLength: 128 },
+        description:
+          "RATE_LIMITED only: the caller's other granted connections for the same provider that accept this request. Hosts never switch; a person chooses one for the next run.",
+      },
     },
     description:
       "Stable code, displayable message and retryability hint. Clients preserve unknown codes; retryable never authorizes automatic replay of tool effects.",

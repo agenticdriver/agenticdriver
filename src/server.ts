@@ -724,6 +724,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
           .filter((grant) => grant.requiresApproval !== false)
           .map((grant) => grant.name),
         workspaces: principal.workspaces,
+        providers: principal.providers,
       };
       if (retrievalOperation) {
         await runOptions.admission();

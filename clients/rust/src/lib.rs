@@ -84,12 +84,20 @@ pub struct ProtocolInfo {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DriverError {
     pub code: String,
     pub message: String,
     pub retryable: bool,
     #[serde(default, deserialize_with = "validation::optional_outcome")]
     pub outcome: Option<ErrorOutcome>,
+    /// `RATE_LIMITED` only: when the vendor says the allowance recovers.
+    #[serde(default, deserialize_with = "validation::optional_reset")]
+    pub resets_at: Option<String>,
+    /// `RATE_LIMITED` only: the caller's other granted connections for the same
+    /// provider. Ask the user before switching.
+    #[serde(default, deserialize_with = "validation::optional_alternatives")]
+    pub alternatives: Option<Vec<String>>,
 }
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -345,5 +353,7 @@ fn protocol_error(code: &str, message: &str) -> Error {
         message: message.into(),
         retryable: false,
         outcome: None,
+        resets_at: None,
+        alternatives: None,
     })
 }

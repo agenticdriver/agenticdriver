@@ -268,7 +268,7 @@ export class JobService {
     );
     const record = await this.store.read(principal.subject, parsed.data.id);
     this.scope(record.request, principal);
-    return record;
+    return { record, principal };
   }
   async read(
     input: JobIdentity,
@@ -276,7 +276,7 @@ export class JobService {
     ceiling?: JobPrincipal,
   ): Promise<JobInfo> {
     return structuredClone(
-      (await this.lookup(input, principalId, "read", ceiling)).info,
+      (await this.lookup(input, principalId, "read", ceiling)).record.info,
     );
   }
   async cancel(
@@ -284,7 +284,7 @@ export class JobService {
     principalId: string,
     ceiling?: JobPrincipal,
   ): Promise<JobInfo> {
-    const record = await this.lookup(input, principalId, "cancel", ceiling);
+    const { record } = await this.lookup(input, principalId, "cancel", ceiling);
     const cancelled = await this.store.cancel(record.subject, record.info.id);
     this.active
       .get(record.info.id)
@@ -308,7 +308,7 @@ export class JobService {
         "INVALID_JOB_CURSOR",
         "Supply a nonnegative cursor and a page size from 1 to 100.",
       );
-    const record = await this.lookup(
+    const { record, principal } = await this.lookup(
       { id: parsed.data.id },
       principalId,
       "read",
@@ -340,10 +340,23 @@ export class JobService {
     );
     const events = [] as JobRecord["events"];
     let bytes = 0;
-    for (const event of record.events.slice(
+    for (const stored of record.events.slice(
       parsed.data.after,
       parsed.data.after + (parsed.data.limit ?? 100),
     )) {
+      // Grants may have changed since the job ran.
+      const event =
+        stored.type === "run.failed" && stored.error.alternatives
+          ? {
+              ...stored,
+              error: {
+                ...stored.error,
+                alternatives: stored.error.alternatives.filter((id) =>
+                  principal.providers.includes(id),
+                ),
+              },
+            }
+          : stored;
       const size = Buffer.byteLength(JSON.stringify(event));
       if (events.length && bytes + size > 1_500_000) break;
       events.push(event);
@@ -498,6 +511,7 @@ export class JobService {
         runId: record.info.runId,
         diagnosticQueuedAt: Date.parse(record.info.createdAt),
         subject: record.subject,
+        providers: principal.providers,
         signal: controller.signal,
         admission: async () => {},
       })) {

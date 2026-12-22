@@ -53,3 +53,23 @@ fn setup_catalog_and_native_tool_setting_roundtrip() {
     assert_eq!(wire["provider"]["applicationTools"], "mcp");
     assert_eq!(wire["provider"]["models"], serde_json::json!([]));
 }
+
+#[test]
+fn error_info_conformance() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/error-info.json")).unwrap();
+    let parse =
+        |v: &serde_json::Value| serde_json::from_value::<agenticdriver::DriverError>(v.clone());
+    for value in fixture["invalid"].as_array().unwrap() {
+        assert!(parse(value).is_err(), "{value}");
+    }
+    for value in fixture["valid"].as_array().unwrap() {
+        assert!(parse(value).is_ok(), "{value}");
+    }
+    let limited = parse(&fixture["valid"][1]).unwrap();
+    assert_eq!(
+        limited.resets_at.as_deref(),
+        Some("2026-12-22T15:00:00.000Z")
+    );
+    assert_eq!(limited.alternatives.unwrap(), ["claude-home", "claude-lab"]);
+}

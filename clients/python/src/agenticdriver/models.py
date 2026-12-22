@@ -139,6 +139,8 @@ class _Error(TypedDict):
 
 class ErrorInfo(_Error, total=False):
     outcome: Literal["uncertain"]
+    resetsAt: str
+    alternatives: list[str]
 
 
 class ProviderHealth(TypedDict):

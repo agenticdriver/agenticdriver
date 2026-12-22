@@ -1,6 +1,17 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { RetryPolicy } from "../types.js";
 
+/** Milliseconds asked for by `Retry-After`; undefined when absent, null when unreadable. */
+export function retryAfter(headers: Headers): number | null | undefined {
+  const raw = headers.get("retry-after")?.trim();
+  if (raw === undefined) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(raw)) return Number(raw) * 1000;
+  const date = Date.parse(raw);
+  return Number.isFinite(date) && new Date(date).toUTCString() === raw
+    ? Math.max(0, date - Date.now())
+    : null;
+}
+
 /** Returns undefined when another attempt is forbidden. Never shortens a provider's hint. */
 export function retryDelay(
   headers: Headers,
@@ -8,18 +19,12 @@ export function retryDelay(
   policy?: RetryPolicy,
 ): number | undefined {
   if (!policy || attempt >= policy.maxAttempts) return undefined;
-  const raw = headers.get("retry-after")?.trim() ?? null;
-  let hint = 0;
-  if (raw !== null) {
-    if (/^\d+(?:\.\d+)?$/.test(raw.trim())) hint = Number(raw) * 1000;
-    else {
-      const date = Date.parse(raw);
-      if (!Number.isFinite(date) || new Date(date).toUTCString() !== raw)
-        return undefined;
-      hint = Math.max(0, date - Date.now());
-    }
-  }
-  const wait = Math.max(hint, (policy.baseDelayMs ?? 500) * 2 ** (attempt - 1));
+  const hint = retryAfter(headers);
+  if (hint === null) return undefined;
+  const wait = Math.max(
+    hint ?? 0,
+    (policy.baseDelayMs ?? 500) * 2 ** (attempt - 1),
+  );
   if (!Number.isFinite(wait) || wait > (policy.maxDelayMs ?? 30_000))
     return undefined;
   return Math.ceil(wait);

@@ -136,6 +136,10 @@ deduplication, compact outcome replay, safe retry boundaries and storage guarant
 | `TLS_REQUIRED`, `INSECURE_TRANSPORT`                                                                                                                 | Unsafe transport configuration rejected.                                                                      |
 | `NOT_FOUND`, `HTTP_ERROR`, `INTERNAL_ERROR`, `USAGESTAT_ERROR`, `USAGESTAT_SCHEMA`                                                                   | Endpoint, generic transport, internal or usage-integration failure.                                           |
 
+`RATE_LIMITED` may also carry `resetsAt`, when the vendor reported it, and `alternatives`:
+other connections the caller is already granted. Hosts never use one by themselves; see
+[when an account reaches its limit](provider-sign-in.md#when-an-account-reaches-its-limit).
+
 There is **no default total run deadline and no default inactivity timeout**.
 An application may set `idleTimeoutMs`; real model/tool work resets that policy,
 while network pings do not. Negotiation/discovery connection bounds do not become

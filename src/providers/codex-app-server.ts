@@ -13,7 +13,7 @@ import type {
 import type { CodexProviderOptions } from "./local-cli.js";
 import { checkedCli } from "./cli-check.js";
 import { cliEnvironment, runProcess } from "./cli-process.js";
-import { codexCliFailure } from "./codex-cli-errors.js";
+import { codexCliFailure, codexLimitReset } from "./codex-cli-errors.js";
 import {
   appServerArguments,
   codexRule,
@@ -32,8 +32,8 @@ import {
 } from "./codex-workspace.js";
 
 const object = z.record(z.string(), z.unknown());
-const failure = (value: unknown) =>
-  codexCliFailure(value) ??
+const failure = (value: unknown, resetsAt?: string) =>
+  codexCliFailure(value, resetsAt) ??
   new DriverError("CLI_FAILED", "Codex failed to complete the request.");
 const invalid = () =>
   new DriverError(
@@ -288,6 +288,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
       const cwd = await mkdtemp(join(tmpdir(), "agenticdriver-"));
       let result: ProviderTurn | undefined;
       let usage: Usage | undefined;
+      let limitResetsAt: string | undefined;
       let threadId: string | undefined;
       let turnId: string | undefined;
       let phase = 0;
@@ -537,7 +538,10 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                         : { reasoningTokens: reported.reasoningOutputTokens }),
                     };
                   } else if (message.method === "error") {
-                    if (params.willRetry !== true) throw failure(params.error);
+                    if (params.willRetry !== true)
+                      throw failure(params.error, limitResetsAt);
+                  } else if (message.method === "account/rateLimits/updated") {
+                    limitResetsAt = codexLimitReset(params);
                   } else if (
                     ["item/started", "item/completed"].includes(message.method)
                   ) {
@@ -610,7 +614,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
                           "CANCELLED",
                           "Codex was interrupted.",
                         );
-                      throw failure(turn.error);
+                      throw failure(turn.error, limitResetsAt);
                     }
                     if (result) throw invalid();
                     result = { text, ...(usage ? { usage } : {}) };

@@ -679,12 +679,7 @@ export class AgenticDriver {
     for await (const event of this.stream(input, options)) {
       if (event.type === "run.completed") return event.result;
       if (event.type === "run.failed" || event.type === "run.cancelled")
-        throw new DriverError(
-          event.error.code,
-          event.error.message,
-          event.error.retryable,
-          event.error.outcome,
-        );
+        throw DriverError.from(event.error);
     }
     throw new DriverError(
       "INCOMPLETE_STREAM",
@@ -698,7 +693,7 @@ export class AgenticDriver {
   ): AsyncGenerator<RunEvent> {
     const controller = new AbortController();
     return cancelOnClose(
-      this.streamInternal(input, {
+      this.withAlternatives(input, options, {
         ...options,
         signal: options.signal
           ? AbortSignal.any([options.signal, controller.signal])
@@ -706,6 +701,56 @@ export class AgenticDriver {
       }),
       controller,
     );
+  }
+
+  /**
+   * Name the caller's other connections beside a usage limit. Computed for this caller
+   * at delivery, so a replayed event cannot carry another caller's grants.
+   */
+  private async *withAlternatives(
+    input: RunRequest,
+    options: RunOptions,
+    running: RunOptions,
+  ): AsyncGenerator<RunEvent> {
+    for await (const event of this.streamInternal(input, running))
+      yield event.type === "run.failed" && event.error.code === "RATE_LIMITED"
+        ? {
+            ...event,
+            error: {
+              ...event.error,
+              alternatives: this.alternatives(input, options),
+            },
+          }
+        : event;
+  }
+
+  private alternatives(request: RunRequest, options: RunOptions): string[] {
+    const { vendor } = this.providers.get(request.provider)!.info;
+    // Two unnamed gateways are not one provider.
+    if (vendor === "openai-compatible") return [];
+    const account = (id: string) =>
+      this.usageIdentity(id, options.subject ?? "local").accountId;
+    const limited = account(request.provider);
+    return [...this.providers.values()]
+      .map(({ info }) => info)
+      .filter(
+        ({ id, ...info }) =>
+          id !== request.provider &&
+          info.vendor === vendor &&
+          (!options.providers || options.providers.includes(id)) &&
+          (limited === undefined || account(id) !== limited) &&
+          this.accepts({ ...request, provider: id, session: undefined }),
+      )
+      .map(({ id }) => id);
+  }
+
+  private accepts(request: RunRequest): boolean {
+    try {
+      this.validate(request);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async *streamInternal(
@@ -1492,6 +1537,7 @@ export class AgenticDriver {
               "The workspace run stopped after it was handed to the native agent. Changes in the folder are uncertain; inspect it before any replacement run.",
               false,
               "uncertain",
+              cause.limit,
             )
           : cause;
       yield event({

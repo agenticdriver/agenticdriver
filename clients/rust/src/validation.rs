@@ -19,6 +19,26 @@ pub(crate) fn optional_outcome<'de, D: Deserializer<'de>>(
     Ok(Some(crate::ErrorOutcome::deserialize(deserializer)?))
 }
 
+pub(crate) fn optional_reset<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if !timestamp_valid(&value) {
+        return Err(serde::de::Error::custom("Invalid reset time"));
+    }
+    Ok(Some(value))
+}
+
+pub(crate) fn optional_alternatives<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    let value = Vec::<String>::deserialize(deserializer)?;
+    if value.len() > 100 || value.iter().any(|id| id.is_empty() || id.len() > 128) {
+        return Err(serde::de::Error::custom("Invalid alternatives"));
+    }
+    Ok(Some(value))
+}
+
 pub(crate) fn optional_health<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<ProviderHealth>, D::Error> {

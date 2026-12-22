@@ -1,7 +1,23 @@
 import { DriverError } from "../errors.js";
+import { unixTime } from "./unix-time.js";
+
+/** When the exhausted windows in `account/rateLimits/updated` all recover. */
+export function codexLimitReset(params: unknown): string | undefined {
+  const limits = (
+    params as { rateLimits?: Record<string, unknown> } | undefined
+  )?.rateLimits;
+  const resets = [limits?.primary, limits?.secondary]
+    .map((window) => window as Record<string, unknown> | null | undefined)
+    .filter((window) => Number(window?.usedPercent) >= 100)
+    .map((window) => unixTime(window!.resetsAt));
+  return resets.includes(undefined) ? undefined : resets.sort().at(-1);
+}
 
 /** Recognize native diagnostics privately; never expose their bodies or URLs. */
-export function codexCliFailure(input: unknown): DriverError | undefined {
+export function codexCliFailure(
+  input: unknown,
+  resetsAt?: string,
+): DriverError | undefined {
   const value =
     input && typeof input === "object"
       ? (input as Record<string, unknown>)
@@ -25,6 +41,9 @@ export function codexCliFailure(input: unknown): DriverError | undefined {
       "Codex CLI needs a valid sign-in for the selected account. Reauthenticate through the official CLI before retrying.",
     );
   if (
+    // Codex's own error codes for an exhausted ChatGPT allowance.
+    value?.codexErrorInfo === "usageLimitExceeded" ||
+    value?.codexErrorInfo === "rateLimitExceeded" ||
     /^(?:unexpected status 429\b|exceeded retry limit, last status: 429\b)/i.test(
       message,
     )
@@ -33,6 +52,8 @@ export function codexCliFailure(input: unknown): DriverError | undefined {
       "RATE_LIMITED",
       "Codex CLI reported a rate limit for the selected account/model. Wait for its allowance to recover before retrying.",
       true,
+      undefined,
+      resetsAt ? { resetsAt } : undefined,
     );
   if (
     /^unexpected status 404\b[^\n]*: The model\b[^\n]*does not exist\b/i.test(

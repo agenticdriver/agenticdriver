@@ -195,12 +195,7 @@ class AsyncAgenticClient:
                 except (DriverError, AttributeError):
                     payload = {}
                 if valid_error(payload):
-                    raise DriverError(
-                        payload["code"],
-                        payload["message"],
-                        payload["retryable"],
-                        payload.get("outcome"),
-                    )
+                    raise DriverError.from_info(payload)
                 raise DriverError(
                     "HTTP_ERROR",
                     f"Driver returned HTTP {response.status_code}.",

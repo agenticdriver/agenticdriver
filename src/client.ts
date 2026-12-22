@@ -127,7 +127,13 @@ import {
   RUN_EVENT_TYPES,
   type ProtocolInfo,
 } from "./protocol.js";
-import type { ProviderInfo, RunEvent, RunRequest, RunResult } from "./types.js";
+import {
+  ErrorInfoSchema,
+  type ProviderInfo,
+  type RunEvent,
+  type RunRequest,
+  type RunResult,
+} from "./types.js";
 import {
   JobInfoSchema,
   type JobSubmit,
@@ -152,12 +158,7 @@ export interface ProviderListOptions extends ClientRequestOptions {
   refresh?: boolean;
 }
 const errorSchema = z.object({
-  error: z.object({
-    code: z.string().min(1),
-    message: z.string(),
-    retryable: z.boolean(),
-    outcome: z.literal("uncertain").optional(),
-  }),
+  error: ErrorInfoSchema,
 });
 const usageSchema = UsageSchema;
 const resultSchema = z
@@ -323,13 +324,7 @@ export class AgenticClient {
         /* Generic HTTP error below. */
       }
       const error = errorSchema.safeParse(parsed);
-      if (error.success)
-        throw new DriverError(
-          error.data.error.code,
-          error.data.error.message,
-          error.data.error.retryable,
-          error.data.error.outcome,
-        );
+      if (error.success) throw DriverError.from(error.data.error);
       throw new DriverError(
         "HTTP_ERROR",
         `Driver returned HTTP ${response.status}.`,
@@ -767,12 +762,7 @@ export class AgenticClient {
     for await (const event of this.stream(request, options)) {
       if (event.type === "run.completed") return event.result;
       if (event.type === "run.failed" || event.type === "run.cancelled")
-        throw new DriverError(
-          event.error.code,
-          event.error.message,
-          event.error.retryable,
-          event.error.outcome,
-        );
+        throw DriverError.from(event.error);
     }
     throw new DriverError(
       "INCOMPLETE_STREAM",

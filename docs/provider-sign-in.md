@@ -12,9 +12,40 @@ integration is qualified. API keys use the write-only host credential store. Hos
 also offer [managed CLI copies](provider-runtimes.md), so nothing has to be installed
 by hand before sign-in.
 
+## Existing sign-in or a separate account
+
+**Add provider** offers both, and you can add the same provider several times:
+
+- **Use the existing sign-in on this host** uses the account the CLI is already signed
+  in to.
+- **Add a separate account** starts a new sign-in in its own private profile, a
+  `CODEX_HOME` or `CLAUDE_CONFIG_DIR` that only this connection uses. It never changes
+  the host's own sign-in.
+
+One [managed CLI copy](provider-runtimes.md) serves every profile. An application can use
+a new connection only after you grant it to that application.
+
+### When an account reaches its limit
+
+A run on an exhausted account fails with `RATE_LIMITED`. The error carries `resetsAt`
+when the vendor reported a reset time, and `alternatives`: the ids of the caller's other
+granted connections for the same provider that accept the same request. The
+[panel](provider-panel.md#usage-limits-and-switching) shows what each has left and
+offers **Switch**.
+
+Switching is always a person's action and applies to the next run. AgenticDriver never
+switches, rotates or pools accounts, has no setting for it, and never sends the failed run
+again. An API-key connection for the same provider is listed too, marked as billed per use.
+
+To continue a conversation on the other account, start a
+[session](sessions.md#visible-history-and-provider-state) there with the first one's
+visible history. Native session state stays with its account.
+
+Accounts must be your own. Vendors differ on several accounts, so check their terms.
+
 ## Connect a Codex account
 
-1. Select the intended host, then **Add provider → Codex → Sign in with ChatGPT**.
+1. Select the intended host, then **Add provider → Codex → Add a separate ChatGPT account**.
 2. Name the connection. In **Advanced settings**, select another Codex
    executable if the host's `codex` command is not the one to use. Hosts advertising
    managed runtimes also offer **Install Codex**, then **Use this copy**,
@@ -36,7 +67,7 @@ host. Metadata polling keeps the same attempt visible when the panel refreshes.
 
 Sign in with your own account, on a host you own.
 
-1. Select the host, then **Add provider → Claude Code → Sign in with Claude**.
+1. Select the host, then **Add provider → Claude Code → Add a separate Claude account**.
    **More ways to connect** holds single sign-on, an Anthropic Console account and
    API keys. A Console account bills that organization's API usage, not a subscription.
 2. Choose **Start sign-in**. The host starts the unmodified `claude auth login` in a new
@@ -214,6 +245,11 @@ ACP agents map onto this contract as follows:
   relay only their sign-in URL and the pasted code, as `browser-code`. There is no
   remote terminal. The process gets no display or browser variable, so it cannot
   open the URL itself.
+
+Antigravity keeps one sign-in for the whole computer in the OS keyring unless
+`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` is set. AgenticDriver sets it for each profile.
+Google does not document that variable, so a sign-in succeeds only if the profile itself
+then holds an account file. Only its existence is checked; it is never opened.
 
 No ACP method is offered yet. The handlers exist, but Antigravity keeps its current
 adapter until the ACP owner passes its real qualification.

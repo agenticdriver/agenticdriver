@@ -58,7 +58,23 @@ export const AcpRegistryEntrySchema = z
     profileEnvironment: envName.optional(),
     /** Variables passed through from the host allowlist (`cliEnvironment()`). */
     environment: z.array(passThrough).max(16),
-    fixedEnvironment: z.record(passThrough, z.string().max(200)),
+    /** Fixed settings. A credential-like name may only be a switch, never hold a value. */
+    fixedEnvironment: z
+      .record(envName, z.string().max(200))
+      .refine((values) =>
+        Object.entries(values).every(
+          ([name, value]) =>
+            !credentialLike.test(name) || /^(0|1|true|false)$/.test(value),
+        ),
+      ),
+    /**
+     * Files in the profile that show it holds its own account. At least one must exist
+     * after a sign-in. Only their existence is checked; they are never opened.
+     */
+    accountFiles: z
+      .array(z.string().regex(/^[a-z0-9-]+(\/[a-z0-9-]+)*$/))
+      .min(1)
+      .optional(),
     authMethods: z.array(AcpAuthMethodSchema).min(1).max(8),
     /** Names the code that owns this agent's restricted-mode pre-execution gate. */
     policy: z.enum(["antigravity-owned-hooks"]),
@@ -117,7 +133,16 @@ const antigravity = {
     "LC_ALL",
     "SSL_CERT_FILE",
   ],
-  fixedEnvironment: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+  fixedEnvironment: {
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    // Undocumented. Without it agy keeps one sign-in for every profile in the OS keyring,
+    // so `accountFiles` must confirm that it still has this effect.
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+  },
+  accountFiles: [
+    "antigravity-acp/antigravity-oauth-token",
+    "antigravity-acp/antigravity-oauth-token-unified",
+  ],
   authMethods: [
     {
       type: "terminal",

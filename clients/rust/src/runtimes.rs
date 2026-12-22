@@ -110,6 +110,8 @@ fn failure(code: &str, message: &str) -> Error {
         message: message.into(),
         retryable: false,
         outcome: None,
+        resets_at: None,
+        alternatives: None,
     })
 }
 fn uuid(s: &str) -> bool {

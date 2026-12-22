@@ -31,3 +31,10 @@ Terms basis: [choices.md](../choices.md).
   another connection by itself, unknown usage display.
 - A real limit event is not forced. Record it when one occurs.
 - Panel gate as in the README.
+
+## Landed (2026-12-22)
+Everything above is built. The real switching check ran on Prometheus with two connections
+on **one** account, so it proves switching and not account separation:
+[note](../../../docs/validation/provider-harness-13-2026-12-22.md). Two real accounts wait
+for the user: [sign-in session](../README.md#sign-in-session-for-the-user). Choices are in
+[choices.md](../choices.md#several-accounts-and-switching-slice-13).

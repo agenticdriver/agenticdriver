@@ -224,6 +224,61 @@ Each bridge's optional connect hook receives an `ad1.…` invitation. Parse it w
 
 Resolve clients and descriptors for the same application user/request. A stable connection ID isolates device-local preferences; replacing a connection does not carry account preferences into a different identity. Native binary/account settings refer to paths on the connected host. Adding a new provider does not extend existing paired applications' provider grants.
 
+## Usage limits and switching
+
+After a run fails with `RATE_LIMITED`, hand its error to the panel:
+
+```ts
+if (error.code === "RATE_LIMITED")
+  element.limit = {
+    provider: request.provider,
+    model: request.model,
+    ...error.limit,
+  };
+```
+
+The panel names the exhausted account and its reset time when known, then lists the
+user's other accounts with what each has left. **Switch** selects one and emits
+`agenticdriver:connection-switched` with `{ from, to, model? }`. Your application then
+uses `to` for the next run. The panel starts nothing, and there is no automatic switch.
+
+```ts
+element.addEventListener("agenticdriver:connection-switched", (event) => {
+  conversation.provider = (event as CustomEvent).detail.to; // used by the next message
+});
+```
+
+To carry on the same conversation, open a new session on that connection with the visible
+[history](sessions.md#visible-history-and-provider-state) of the old one.
+
+Remaining usage comes from Usagestat through the optional `usage` callback, using the
+same [account bindings](usagestat.md) as the rest of your
+application. Without an entry, the panel says **Usage unknown**:
+
+```ts
+const panel = providerPanel({
+  client: () => currentUserDriverClient(),
+  async usage(providers) {
+    const known: Record<string, QuotaPresentation> = {};
+    for (const { id: provider } of providers) {
+      const identity = currentUserQuotaIdentity(provider); // your trusted binding
+      if (!identity) continue;
+      const quota = await usagestat
+        .accountLimits(identity)
+        .catch(() => undefined);
+      if (quota)
+        known[provider] = quotaPresentation(identity, quota, {
+          maxAgeMs: 5 * 60_000,
+        });
+    }
+    return known;
+  },
+});
+```
+
+Connection details show the same line. A stale snapshot is marked with its time. The
+other language bridges can add the same `usage` map to their JSON snapshot.
+
 ## Logos and provider metadata
 
 The component includes the independent [provider-icons library](provider-icons.md),

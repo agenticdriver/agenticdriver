@@ -259,13 +259,15 @@ exit can obscure them. These mappings do not add automatic retries.
 
 Claude Code's structured session-limit rejection maps to `RATE_LIMITED`, before
 the native process's nonzero exit can obscure it. The SDK returns fixed text;
-raw native diagnostics and local reset-time details stay private. Ordinary
+raw native diagnostics stay private. `resetsAt` comes only from its structured
+rate-limit event. Ordinary
 assistant text and nonterminal quota warnings do not become failures. Catalog
 availability can remain visible while the selected subscription is exhausted.
 
 Codex's recognized native HTTP 401 and permanent session-refresh failures,
 rate-limit and missing-model diagnostics map
-to `CLI_AUTH_REQUIRED`, `RATE_LIMITED` and `UNSUPPORTED_MODEL`. Unknown errors
+to `CLI_AUTH_REQUIRED`, `RATE_LIMITED` and `UNSUPPORTED_MODEL`. A used-up ChatGPT
+allowance is also `RATE_LIMITED`, with the reset time Codex reported for it. Unknown errors
 remain `CLI_FAILED`; native diagnostic bodies and endpoint URLs stay private.
 The native CLI owns credential refresh. Its auth recovery can make multiple
 HTTP attempts within one execution. If startup refresh invalidates native network

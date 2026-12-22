@@ -4,6 +4,8 @@
 
 - Breaking: provider setup snapshots are `version: 2`. An attempt's `method` is a method ID advertised in `providerDefinitions`; its interaction is `device-code` or `browser-code { url }`, and the new write-only `submit { id, code }` action returns a pasted code. TypeScript, Python, Go, Rust and the shared panel support both. Codex device sign-in is unchanged for users.
 - Claude accounts can be signed in from the host owner's panel or desktop. The host runs the unmodified `claude auth login` in a new private profile; the panel shows its link and returns the one-time code. Subscription, single sign-on and Anthropic Console accounts are supported, and existing sign-ins are never touched.
+- A provider can have several of your own accounts. **Add provider** offers the host's existing sign-in or a separate account in its own private profile. When one reaches its limit, `RATE_LIMITED` carries `resetsAt` (when reported) and `alternatives`, and the panel shows what each other account has left with a **Switch** button. Nothing switches, rotates or re-sends by itself. The panel's new optional `usage` callback supplies remaining usage; without it, usage is shown as unknown.
+- A used-up ChatGPT allowance in Codex now fails with `RATE_LIMITED` instead of `CLI_FAILED`.
 - Codex `clientInfo` reports the installed SDK version. An external `codex login` or `logout` now shows in `status` without a restart.
 - Breaking: Claude Code now runs through the official Claude Agent SDK instead of `claude -p`. Install the optional peer `@anthropic-ai/claude-agent-sdk@0.3.282` (with `--omit=optional`) on hosts that run Claude; without it Claude reports `CLI_UPGRADE_REQUIRED`. Saved Claude connections and their account directories are unchanged.
 

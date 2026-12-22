@@ -298,7 +298,22 @@ export interface ErrorInfo {
   retryable: boolean;
   /** An accepted operation or invoked tool may have produced effects that need reconciliation. */
   outcome?: "uncertain";
+  /** `RATE_LIMITED` only: when the vendor said the allowance recovers. Absent when unknown. */
+  resetsAt?: string;
+  /**
+   * `RATE_LIMITED` only: the caller's other granted connections for the same provider
+   * that accept this request. The SDK never switches; a person chooses one.
+   */
+  alternatives?: string[];
 }
+export const ErrorInfoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string(),
+  retryable: z.boolean(),
+  outcome: z.literal("uncertain").optional(),
+  resetsAt: z.iso.datetime({ offset: true }).optional(),
+  alternatives: z.array(z.string().min(1).max(128)).max(100).optional(),
+});
 type EventPayload =
   | { type: "run.started"; provider: string; model: string }
   | { type: "step.started"; step: number }
@@ -331,6 +346,8 @@ export interface RunOptions {
   sessionOperations?: readonly SessionOperation[];
   /** Trusted host/token additions to application tool approval policy; never accepted in request JSON. */
   applicationToolApprovals?: readonly string[];
+  /** Trusted connection ids the caller may use; omitted only for embedded callers. Never from request JSON. */
+  providers?: readonly string[];
   /** Trusted workspace ids the caller may name; omitted only for embedded callers. Never from request JSON. */
   workspaces?: readonly string[];
   signal?: AbortSignal;

@@ -12,6 +12,7 @@ import type {
   ProviderDefinition,
 } from "./management-types.js";
 import type { ProviderInfo } from "./types.js";
+import type { QuotaPresentation } from "./catalog.js";
 import type { ConnectionList } from "./connection-types.js";
 import type {
   ProviderSetupRequest,
@@ -30,6 +31,15 @@ export type ProviderPanelTransport = (
 export interface ProviderPanelElement extends HTMLElement {
   transport?: ProviderPanelTransport;
   refresh(): Promise<void>;
+  /** Set after a run fails with `RATE_LIMITED`: the user's other accounts, with a Switch. */
+  limit?: ProviderLimit;
+}
+/** What the application knows about a reached limit, from the failed run's error. */
+export interface ProviderLimit {
+  provider: string;
+  model?: string;
+  resetsAt?: string;
+  alternatives?: readonly string[];
 }
 
 const escape = (value: unknown) =>
@@ -115,6 +125,28 @@ function newerVersion(a: string, b: string): boolean {
   const at = x!.findIndex((part, index) => part !== y![index]);
   return at !== -1 && x![at]! > y![at]!;
 }
+/** One line per reported window. Anything unverified or missing is unknown, never guessed. */
+export function remainingUsage(quota?: QuotaPresentation): string[] {
+  if (!quota || !["fresh", "stale"].includes(quota.state)) return [];
+  return quota.resources.flatMap((r) => {
+    if (r.limit === undefined || r.remaining === undefined) return [];
+    const amount =
+      r.unit === "percent"
+        ? `${Math.floor((r.remaining / r.limit) * 100)}%`
+        : r.unit === "dollars"
+          ? `$${r.remaining.toFixed(2)}`
+          : `${r.remaining.toLocaleString()} ${r.unit.replace(/^count:?/, "")}`.trim();
+    return [`${r.label}: ${amount} left`];
+  });
+}
+const clock = (time: string) =>
+  new Date(time).toLocaleString([], {
+    ...(new Date(time).toDateString() === new Date().toDateString()
+      ? {}
+      : { month: "short", day: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
 const signInInteractions = new Set(["device-code", "browser-code"]);
 const setupInteractions = new Set([
   ...signInInteractions,
@@ -155,6 +187,7 @@ const emptyPreferences = (): Preferences => ({
 });
 const css = `
 .connection-details{border:1px solid var(--ad-line);border-radius:12px;padding:16px 18px;margin:16px 0 22px}.connection-facts{display:grid;grid-template-columns:1fr 1fr;gap:18px}.connection-facts strong{display:block;font-size:13px;font-weight:550;overflow-wrap:anywhere}.connection-facts>div>.hint{display:block;margin-bottom:4px}.account-identity{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:30px}.identity-value{overflow-wrap:anywhere;min-width:0}.identity-blur{filter:blur(4px);user-select:none;color:var(--ad-muted)}.account-identity button{font-size:12px;color:var(--ad-accent)}.provider-version{font:10px ui-monospace,monospace;color:var(--ad-muted);font-weight:400}.invitation-actions{margin-top:14px}.remove-provider{margin-top:22px;padding-top:18px;border-top:1px solid var(--ad-line)}
+.remaining-usage{margin-top:14px;padding-top:14px;border-top:1px solid var(--ad-line)}.remaining-usage>*{display:block}.accounts{list-style:none;margin:16px 0 0;padding:0}.accounts li{display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--ad-line)}.accounts li:last-child{border-bottom:1px solid var(--ad-line)}.account-copy{flex:1;min-width:0;overflow-wrap:anywhere}.account-copy>*{display:block}.account-copy .hint{margin:1px 0}
 
 .setup-attempts{padding:20px;display:grid;gap:16px;border-bottom:1px solid var(--ad-border,#343b52)}.setup-attempts .command{font-size:1.35rem;letter-spacing:.12em;white-space:pre-wrap;overflow-wrap:anywhere}.setup-attempts p{overflow-wrap:anywhere}.setup-attempts h4{margin:12px 0}.setup-attempts a{color:inherit;text-decoration:underline}
 
@@ -174,6 +207,8 @@ export function registerProviderPanel(
     transport?: ProviderPanelTransport;
     private root = this.attachShadow({ mode: "open" });
     private state?: ProviderPanelState;
+    private limited?: ProviderLimit;
+    private switchedTo = "";
     private selected = "";
     private revealedAccounts = new Set<string>();
     private tab = "runtime";
@@ -202,6 +237,17 @@ export function registerProviderPanel(
     private invite?: { invitation: string; expiresAt: string };
     private preferenceScope = crypto.randomUUID();
     private preferenceCache = new Map<string, Preferences>();
+    get limit() {
+      return this.limited;
+    }
+    set limit(value: ProviderLimit | undefined) {
+      this.limited = value;
+      this.switchedTo = "";
+      this.message = "";
+      if (!this.bound) return;
+      this.render();
+      if (value) void this.reloadProviders(false);
+    }
     connectedCallback() {
       if (!this.stylesInstalled) {
         // The module is authorized by script-src. Constructed stylesheets keep
@@ -349,12 +395,12 @@ export function registerProviderPanel(
       );
     }
     /** Show the version providers now report, without losing unsaved settings. */
-    private async reloadProviders() {
+    private async reloadProviders(refresh = true) {
       const generation = this.generation;
       try {
         const next = (await this.call({
           action: "snapshot",
-          refresh: true,
+          refresh,
         })) as ProviderPanelState;
         if (
           generation !== this.generation ||
@@ -363,6 +409,7 @@ export function registerProviderPanel(
         )
           return;
         this.state.providers = next.providers;
+        this.state.usage = next.usage;
         this.render();
       } catch {
         // The next status poll or refresh reports a lost connection.
@@ -752,6 +799,18 @@ export function registerProviderPanel(
           command.textContent = `agenticdriver setup --provider ${target.value} --manage`;
       }
     }
+    private selectProvider(id: string) {
+      this.revealedAccounts.clear();
+      this.removalPending = false;
+      this.switchedTo = "";
+      this.selected = id;
+      this.query = "";
+      this.adding = false;
+      this.apiKey = "";
+      this.draft = structuredClone(
+        this.state?.management?.providers.find((p) => p.id === id),
+      );
+    }
     private async onClick(event: Event) {
       const button = (event.target as Element).closest<HTMLButtonElement>(
         "button[data-action]",
@@ -772,6 +831,28 @@ export function registerProviderPanel(
         if (this.revealedAccounts.has(id)) this.revealedAccounts.delete(id);
         else this.revealedAccounts.add(id);
         this.render();
+        return;
+      }
+      if (action === "limit-dismiss") {
+        this.limit = undefined;
+        return;
+      }
+      if (action === "limit-switch" && this.limited && button.dataset.id) {
+        const { provider: from, model } = this.limited,
+          to = button.dataset.id;
+        this.limited = undefined;
+        this.selectProvider(to);
+        this.switchedTo = to;
+        this.message = "";
+        this.render();
+        // The application starts the next run. Nothing runs here.
+        this.dispatchEvent(
+          new CustomEvent("agenticdriver:connection-switched", {
+            detail: { from, to, ...(model ? { model } : {}) },
+            bubbles: true,
+            composed: true,
+          }),
+        );
         return;
       }
       if (action === "remove-provider") {
@@ -853,15 +934,7 @@ export function registerProviderPanel(
         });
       }
       if (action === "select") {
-        this.revealedAccounts.clear();
-        this.removalPending = false;
-        this.selected = button.dataset.id!;
-        this.query = "";
-        this.adding = false;
-        this.apiKey = "";
-        this.draft = structuredClone(
-          this.state?.management?.providers.find((p) => p.id === this.selected),
-        );
+        this.selectProvider(button.dataset.id!);
         this.render();
         return;
       }
@@ -902,7 +975,10 @@ export function registerProviderPanel(
         this.draft = {
           id,
           kind: definition.kind,
-          name: definition.name,
+          name:
+            id === definition.kind
+              ? definition.name
+              : `${definition.name} ${suffix - 1}`,
           ...(native(definition.kind)
             ? {}
             : {
@@ -1173,6 +1249,54 @@ export function registerProviderPanel(
         this.render();
       }
     }
+    private usageLines(id: string): string {
+      const quota = this.state?.usage?.[id],
+        lines = remainingUsage(quota);
+      if (!lines.length) return '<span class="hint">Usage unknown</span>';
+      const stale =
+        quota!.state === "stale"
+          ? `<span class="hint">May be out of date, as of ${escape(clock(quota!.fetchedAt!))}</span>`
+          : "";
+      return (
+        lines
+          .map((line) => `<span class="small">${escape(line)}</span>`)
+          .join("") + stale
+      );
+    }
+    /** The user's other accounts at a usage limit. Switching is always their click. */
+    private limitCard(): string {
+      const limit = this.limited;
+      if (!this.state) return "";
+      const name = (id: string) =>
+        this.state!.providers.find((p) => p.id === id)?.name ?? id;
+      if (this.switchedTo)
+        return `<section class="setup-attempts" aria-label="Usage limit"><article class="setup-card" role="status"><h4>Switched to ${escape(name(this.switchedTo))}</h4><div class="footer"><span class="hint">Your next message uses this account. Send the failed message again when you are ready.</span><button data-action="limit-dismiss">Close</button></div></article></section>`;
+      if (!limit) return "";
+      const others = this.state.providers.filter(
+        (p) => p.id !== limit.provider && limit.alternatives?.includes(p.id),
+      );
+      const vendor = this.state.providers.find(
+        (p) => p.id === limit.provider,
+      )?.vendor;
+      const unlisted = this.state.providers.some(
+        (p) =>
+          p.vendor === vendor && p.id !== limit.provider && !others.includes(p),
+      );
+      const reset =
+        limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt))
+          ? `Next reset: ${clock(limit.resetsAt)}.`
+          : "The provider did not say when it resets.";
+      return `<section class="setup-attempts" aria-label="Usage limit"><article class="setup-card" role="alert"><h4>${escape(name(limit.provider))} reached its usage limit</h4><p class="small muted">${escape(reset)} ${others.length ? `Wait, or use another of your accounts for your next message. Nothing switches by itself.${unlisted ? " Accounts that this app may not use, or that do not offer this model, are not shown." : ""}` : unlisted ? "Wait for the reset. This app has not been allowed to use your other accounts for this provider, or they do not offer this model." : "You have no other account for this provider."}</p>${
+        others.length
+          ? `<ul class="accounts">${others
+              .map(
+                (p) =>
+                  `<li>${this.avatar(p)}<div class="account-copy"><strong>${escape(p.name)}</strong><span class="${p.authMode === "api-key" ? "small" : "hint"}">${escape(p.authMode === "api-key" ? "API key · billed per use" : p.connection?.account?.subscription ? `${p.connection.account.subscription} plan` : (p.connection?.account?.method ?? "Local account"))}</span>${this.usageLines(p.id)}</div><button class="primary" data-action="limit-switch" data-id="${escape(p.id)}" aria-label="Switch to ${escape(p.name)}" ${this.busy ? "disabled" : ""}>Switch</button></li>`,
+              )
+              .join("")}</ul>`
+          : ""
+      }<div class="footer"><span class="hint">The failed message is not sent again by itself. Send it again when you are ready.</span><button data-action="limit-dismiss">${others.length ? `Stay on ${escape(name(limit.provider))}` : "Close"}</button></div></article></section>`;
+    }
     private identity(
       id: string,
       fields: [string, string | undefined | null][],
@@ -1200,7 +1324,7 @@ export function registerProviderPanel(
           ["Name", account?.name],
           ["Email", account?.email],
         ],
-      )}</div></div><p class="hint">${details?.source === "native-runtime" ? "Reported by the native runtime" : details?.source === "provider-api" ? "Reported by the provider" : "Refresh to read available connection details"}${details ? ` · ${escape(new Date(details.checkedAt).toLocaleTimeString())}` : ""}. Model execution has not been tested by this check.</p></section>`;
+      )}</div></div><p class="hint">${details?.source === "native-runtime" ? "Reported by the native runtime" : details?.source === "provider-api" ? "Reported by the provider" : "Refresh to read available connection details"}${details ? ` · ${escape(new Date(details.checkedAt).toLocaleTimeString())}` : ""}. Model execution has not been tested by this check.</p>${this.state?.usage ? `<div class="remaining-usage"><span class="hint">Remaining usage</span>${this.usageLines(provider.id)}</div>` : ""}</section>`;
     }
     private icon(provider: ProviderInfo) {
       const prefs = this.preferences(provider.id);
@@ -1740,7 +1864,7 @@ export function registerProviderPanel(
           .join(
             "",
           )}${state.management ? '<button class="new-provider" data-action="add">＋ Add provider</button>' : ""}</aside><main class="detail"><div class="detail-head"><div><h3>${this.adding ? "Add a provider" : escape(selected?.name ?? (state.management ? "No providers configured" : "No providers granted"))}</h3><div class="hint">${this.adding ? "Configure an account on the connected host." : escape(this.draft?.accountId ?? selected?.id ?? (state.management ? "Configure an account on the connected host." : "Ask the host operator for a provider grant."))}</div></div>${!this.adding && selected?.health ? `<span class="pill">${escape(selected.health.status)}</span>` : ""}</div>${!this.adding && selected?.health ? `<p class="hint">${escape(selected.health.message)} · Checked ${escape(new Date(selected.health.checkedAt).toLocaleTimeString())}</p>` : ""}${!this.adding && selected ? this.connectionDetails(selected) : ""}${!this.adding && selected ? `<div class="tabs" role="tablist" aria-label="Provider settings"><button role="tab" id="tab-runtime" aria-controls="tab-content" tabindex="${this.tab === "runtime" ? 0 : -1}" aria-selected="${this.tab === "runtime"}" data-action="tab" data-tab="runtime">Settings</button><button role="tab" id="tab-models" aria-controls="tab-content" tabindex="${this.tab === "models" ? 0 : -1}" aria-selected="${this.tab === "models"}" data-action="tab" data-tab="models">Models <span class="small">${this.models(selected).length}</span></button></div>` : ""}${!this.adding && selected ? `<div id="tab-content" role="tabpanel" aria-labelledby="tab-${this.tab}">` : ""}${this.tab === "models" && !this.adding && selected ? this.modelList(selected) : this.appearance(selected) + this.runtime(selected)}${!this.adding && selected ? "</div>" : ""}${this.message ? `<p class="small success" role="status">${escape(this.message)}</p>` : ""}${this.removalSection()}${this.connectionSection()}</main></div>`;
-      this.root.innerHTML = `<section class="shell" aria-label="AgenticDriver provider management">${header}${this.failure ? `<div class="notice error" role="alert">${escape(this.failure)}</div>` : ""}${connected ? this.setupCards() : ""}${content}</section>`;
+      this.root.innerHTML = `<section class="shell" aria-label="AgenticDriver provider management">${header}${this.failure ? `<div class="notice error" role="alert">${escape(this.failure)}</div>` : ""}${connected ? this.limitCard() + this.setupCards() : ""}${content}</section>`;
       if (focusField === "query" || focusField === "provider-query") {
         const input = this.root.querySelector<HTMLInputElement>(
           `[data-field="${focusField}"]`,

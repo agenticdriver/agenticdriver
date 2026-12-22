@@ -103,7 +103,9 @@ The optional write-only `apiKey` field saves a replacement in a new private
 0600 file. Responses contain only its reference. Previous credential files remain
 available to in-flight runs; operators can remove retired files once those runs
 finish. A native provider uses its official locally signed-in account directory.
-No subscription-to-API billing fallback or automatic account switch occurs.
+No subscription-to-API billing fallback or automatic account switch occurs. Several
+connections may use the same provider kind with
+[separate accounts](provider-sign-in.md#existing-sign-in-or-a-separate-account).
 
 Settings are validated and saved atomically before activation. Running requests
 retain their selected adapter and metering identity; refreshes never cancel them.

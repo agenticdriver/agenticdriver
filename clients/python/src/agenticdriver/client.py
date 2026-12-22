@@ -183,12 +183,7 @@ class AgenticClient:
             finally:
                 error.close()
             if valid_error(payload):
-                raise DriverError(
-                    payload["code"],
-                    payload["message"],
-                    payload["retryable"],
-                    payload.get("outcome"),
-                ) from None
+                raise DriverError.from_info(payload) from None
             raise DriverError(
                 "HTTP_ERROR",
                 f"Driver returned HTTP {error.code}.",

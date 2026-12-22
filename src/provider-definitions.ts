@@ -5,9 +5,9 @@ import type {
 
 const existingSession: ProviderConnectionMethod = {
   id: "existing-session",
-  label: "Use an existing sign-in",
+  label: "Use the existing sign-in on this host",
   description:
-    "Use the official runtime's signed-in account on this host. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
+    "Use the account the official runtime is already signed in to. Credentials stay with that runtime. Saving settings does not start sign-in or test a model.",
   interaction: "external",
   credentialOwner: "native-runtime",
 };
@@ -144,7 +144,7 @@ const claudeSignIn = (
 ): ProviderConnectionMethod => ({
   id,
   label,
-  description: `${use} Open the link Claude Code gives, then paste the code it shows. Claude Code owns the credentials on the selected host.`,
+  description: `${use} Open the link Claude Code gives, then paste the code it shows. Claude Code keeps it in a new private profile; the existing sign-in on this host stays unchanged.`,
   interaction: "browser-code",
   credentialOwner: "native-runtime",
 });
@@ -161,9 +161,9 @@ export function providerDefinitions(
       "Uses the managed Codex copy, or a Codex CLI on this Linux x64 host that passes AgenticDriver's version checks. Device sign-in creates a separate private profile; existing accounts stay unchanged. Your ChatGPT account must allow device-code sign-in.";
     codex.methods.unshift({
       id: "codex-device",
-      label: "Sign in with ChatGPT",
+      label: "Add a separate ChatGPT account",
       description:
-        "Open the official device page, enter the displayed code, then confirm the verified account. Codex owns the credentials on the selected host.",
+        "Open the official device page, enter the displayed code, then confirm the verified account. Codex keeps it in a new private profile; the existing sign-in on this host stays unchanged.",
       interaction: "device-code",
       credentialOwner: "native-runtime",
     });
@@ -173,17 +173,17 @@ export function providerDefinitions(
     claude.methods.unshift(
       claudeSignIn(
         "claude-subscription",
-        "Sign in with Claude",
-        "Use a Claude subscription.",
+        "Add a separate Claude account",
+        "Uses a Claude subscription.",
       ),
       claudeSignIn(
         "claude-sso",
-        "Sign in with single sign-on",
-        "Use a work account your organization manages through SSO.",
+        "Add a work account with single sign-on",
+        "For an organization that manages Claude accounts through SSO.",
       ),
       claudeSignIn(
         "claude-console",
-        "Sign in with Anthropic Console",
+        "Add an Anthropic Console account",
         "Model calls use that organization's API billing, not a subscription.",
       ),
     );

@@ -290,7 +290,7 @@ Built without an account; what still needs one is listed in the README.
   checks this, so `antigravity.ts` stays the only Antigravity owner until the real gate
   passes.
 
-## Antigravity account model (decision for the user)
+## Antigravity account model (decided 2026-12-22: option 2)
 
 Probe 02 showed that `--gemini-dir` does not isolate accounts. agy 1.6.1 loads its Google
 sign-in from the shared OS keyring (Secret Service over `/run/user/UID/bus`), whatever
@@ -429,3 +429,28 @@ Observed on 2026-12-22 with Claude Code 2.1.353, no account involved
 - **Remote relay is a compliance review point.** The user approved it for hosts they own.
   Anthropic's terms do not mention relaying a one-time code; recheck before a public
   release offers it.
+
+## Several accounts and switching (slice 13)
+
+- **A suggestion, computed per caller when the error is delivered.** Alternatives are not
+  stored with the run's identity: a replayed run and a stored job event are filtered by
+  the reader's current grants, so one caller never sees another's connections.
+- **"Same provider" means the same `vendor`.** Unnamed OpenAI-compatible gateways share a
+  vendor name but are unrelated, so they suggest nothing. Connections bound to the same
+  `accountId` are left out, as are those that would refuse the same request.
+- **API-key connections of the same vendor are listed** and marked as billed per use. They
+  are the user's own and often the reason a second connection exists. The label keeps the
+  billing change visible before the click.
+- **Reset times only from structured vendor fields:** Claude's `rate_limit_event`, Codex's
+  `account/rateLimits/updated`, and an HTTP `Retry-After`. Gemini CLI's was not verified,
+  so it stays unknown. Codex's own `usageLimitExceeded` code is now recognised; it was
+  reported as `CLI_FAILED`.
+- **The application supplies usage.** The panel takes an optional callback and never calls
+  Usagestat itself, because account bindings live on the application's trusted server.
+  Without it, usage is unknown. The desktop does not supply one yet: it shows Usagestat
+  separately and does not infer which quota belongs to which connection.
+- **Antigravity: one login per profile** (option 2 under "Antigravity account model").
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` is undocumented, which that section argued against.
+  The user's 2026-12-22 decision for separate accounts supersedes it. Sign-in fails if no
+  account file appears in the profile. The registry may set a credential-like
+  variable only to an on/off value, never to a secret.

@@ -123,6 +123,21 @@ function newerVersion(a, b) {
   const at = x.findIndex((part, index) => part !== y[index]);
   return at !== -1 && x[at] > y[at];
 }
+function remainingUsage(quota) {
+  if (!quota || !["fresh", "stale"].includes(quota.state))
+    return [];
+  return quota.resources.flatMap((r) => {
+    if (r.limit === void 0 || r.remaining === void 0)
+      return [];
+    const amount = r.unit === "percent" ? `${Math.floor(r.remaining / r.limit * 100)}%` : r.unit === "dollars" ? `$${r.remaining.toFixed(2)}` : `${r.remaining.toLocaleString()} ${r.unit.replace(/^count:?/, "")}`.trim();
+    return [`${r.label}: ${amount} left`];
+  });
+}
+var clock = (time2) => new Date(time2).toLocaleString([], {
+  ...new Date(time2).toDateString() === (/* @__PURE__ */ new Date()).toDateString() ? {} : { month: "short", day: "numeric" },
+  hour: "numeric",
+  minute: "2-digit"
+});
 var signInInteractions = /* @__PURE__ */ new Set(["device-code", "browser-code"]);
 var setupInteractions = /* @__PURE__ */ new Set([
   ...signInInteractions,
@@ -157,6 +172,7 @@ var emptyPreferences = () => ({
 });
 var css = `
 .connection-details{border:1px solid var(--ad-line);border-radius:12px;padding:16px 18px;margin:16px 0 22px}.connection-facts{display:grid;grid-template-columns:1fr 1fr;gap:18px}.connection-facts strong{display:block;font-size:13px;font-weight:550;overflow-wrap:anywhere}.connection-facts>div>.hint{display:block;margin-bottom:4px}.account-identity{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:30px}.identity-value{overflow-wrap:anywhere;min-width:0}.identity-blur{filter:blur(4px);user-select:none;color:var(--ad-muted)}.account-identity button{font-size:12px;color:var(--ad-accent)}.provider-version{font:10px ui-monospace,monospace;color:var(--ad-muted);font-weight:400}.invitation-actions{margin-top:14px}.remove-provider{margin-top:22px;padding-top:18px;border-top:1px solid var(--ad-line)}
+.remaining-usage{margin-top:14px;padding-top:14px;border-top:1px solid var(--ad-line)}.remaining-usage>*{display:block}.accounts{list-style:none;margin:16px 0 0;padding:0}.accounts li{display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--ad-line)}.accounts li:last-child{border-bottom:1px solid var(--ad-line)}.account-copy{flex:1;min-width:0;overflow-wrap:anywhere}.account-copy>*{display:block}.account-copy .hint{margin:1px 0}
 
 .setup-attempts{padding:20px;display:grid;gap:16px;border-bottom:1px solid var(--ad-border,#343b52)}.setup-attempts .command{font-size:1.35rem;letter-spacing:.12em;white-space:pre-wrap;overflow-wrap:anywhere}.setup-attempts p{overflow-wrap:anywhere}.setup-attempts h4{margin:12px 0}.setup-attempts a{color:inherit;text-decoration:underline}
 
@@ -174,6 +190,8 @@ function registerProviderPanel(registry = customElements) {
     transport;
     root = this.attachShadow({ mode: "open" });
     state;
+    limited;
+    switchedTo = "";
     selected = "";
     revealedAccounts = /* @__PURE__ */ new Set();
     tab = "runtime";
@@ -202,6 +220,19 @@ function registerProviderPanel(registry = customElements) {
     invite;
     preferenceScope = crypto.randomUUID();
     preferenceCache = /* @__PURE__ */ new Map();
+    get limit() {
+      return this.limited;
+    }
+    set limit(value) {
+      this.limited = value;
+      this.switchedTo = "";
+      this.message = "";
+      if (!this.bound)
+        return;
+      this.render();
+      if (value)
+        void this.reloadProviders(false);
+    }
     connectedCallback() {
       if (!this.stylesInstalled) {
         const sheet = new CSSStyleSheet();
@@ -318,16 +349,17 @@ function registerProviderPanel(registry = customElements) {
       this.state.runtimes = this.state.runtimes?.map((current) => current.kind === runtime.kind ? runtime : current);
     }
     /** Show the version providers now report, without losing unsaved settings. */
-    async reloadProviders() {
+    async reloadProviders(refresh = true) {
       const generation = this.generation;
       try {
         const next = await this.call({
           action: "snapshot",
-          refresh: true
+          refresh
         });
         if (generation !== this.generation || !this.state || !Array.isArray(next?.providers))
           return;
         this.state.providers = next.providers;
+        this.state.usage = next.usage;
         this.render();
       } catch {
       }
@@ -626,6 +658,16 @@ function registerProviderPanel(registry = customElements) {
           command.textContent = `agenticdriver setup --provider ${target.value} --manage`;
       }
     }
+    selectProvider(id) {
+      this.revealedAccounts.clear();
+      this.removalPending = false;
+      this.switchedTo = "";
+      this.selected = id;
+      this.query = "";
+      this.adding = false;
+      this.apiKey = "";
+      this.draft = structuredClone(this.state?.management?.providers.find((p) => p.id === id));
+    }
     async onClick(event) {
       const button = event.target.closest("button[data-action]");
       if (!button || button.disabled || this.busy)
@@ -644,6 +686,24 @@ function registerProviderPanel(registry = customElements) {
         else
           this.revealedAccounts.add(id);
         this.render();
+        return;
+      }
+      if (action === "limit-dismiss") {
+        this.limit = void 0;
+        return;
+      }
+      if (action === "limit-switch" && this.limited && button.dataset.id) {
+        const { provider: from, model: model2 } = this.limited, to = button.dataset.id;
+        this.limited = void 0;
+        this.selectProvider(to);
+        this.switchedTo = to;
+        this.message = "";
+        this.render();
+        this.dispatchEvent(new CustomEvent("agenticdriver:connection-switched", {
+          detail: { from, to, ...model2 ? { model: model2 } : {} },
+          bubbles: true,
+          composed: true
+        }));
         return;
       }
       if (action === "remove-provider") {
@@ -707,13 +767,7 @@ function registerProviderPanel(registry = customElements) {
         });
       }
       if (action === "select") {
-        this.revealedAccounts.clear();
-        this.removalPending = false;
-        this.selected = button.dataset.id;
-        this.query = "";
-        this.adding = false;
-        this.apiKey = "";
-        this.draft = structuredClone(this.state?.management?.providers.find((p) => p.id === this.selected));
+        this.selectProvider(button.dataset.id);
         this.render();
         return;
       }
@@ -747,7 +801,7 @@ function registerProviderPanel(registry = customElements) {
         this.draft = {
           id,
           kind: definition.kind,
-          name: definition.name,
+          name: id === definition.kind ? definition.name : `${definition.name} ${suffix - 1}`,
           ...native(definition.kind) ? {} : {
             apiKeyRef: {
               env: keyEnv[definition.kind] ?? "PROVIDER_API_KEY"
@@ -763,10 +817,11 @@ function registerProviderPanel(registry = customElements) {
       if (action === "setup-method") {
         this.setupMethod = button.dataset.method;
         if (this.draft?.kind === "claude-code") {
-          if (this.setupMethod === "existing-session" && "apiKeyRef" in this.draft) {
+          const usesKey = ["api-key", "secret-reference"].includes(this.setupMethod);
+          if (!usesKey && "apiKeyRef" in this.draft) {
             const { apiKeyRef: _credential, ...session } = this.draft;
             this.draft = session;
-          } else if (["api-key", "secret-reference"].includes(this.setupMethod)) {
+          } else if (usesKey) {
             const connection = { ...this.draft };
             if ("accountDirectory" in connection)
               delete connection.accountDirectory;
@@ -804,7 +859,7 @@ function registerProviderPanel(registry = customElements) {
         if (!method || !setupInteractions.has(method.interaction))
           throw new Error("Choose a supported connection method.");
         if (signInInteractions.has(method.interaction)) {
-          if (!this.state?.setup || !this.state.management || this.draft.kind !== "codex")
+          if (!this.state?.setup || !this.state.management || this.draft.kind !== "codex" && this.draft.kind !== "claude-code" || "apiKeyRef" in this.draft)
             throw new Error("This host does not offer that sign-in method.");
           const { accountDirectory: _shared, ...provider } = this.draft;
           return this.setupRequest({
@@ -961,6 +1016,29 @@ function registerProviderPanel(registry = customElements) {
         this.render();
       }
     }
+    usageLines(id) {
+      const quota = this.state?.usage?.[id], lines = remainingUsage(quota);
+      if (!lines.length)
+        return '<span class="hint">Usage unknown</span>';
+      const stale = quota.state === "stale" ? `<span class="hint">May be out of date, as of ${escape(clock(quota.fetchedAt))}</span>` : "";
+      return lines.map((line) => `<span class="small">${escape(line)}</span>`).join("") + stale;
+    }
+    /** The user's other accounts at a usage limit. Switching is always their click. */
+    limitCard() {
+      const limit = this.limited;
+      if (!this.state)
+        return "";
+      const name = (id) => this.state.providers.find((p) => p.id === id)?.name ?? id;
+      if (this.switchedTo)
+        return `<section class="setup-attempts" aria-label="Usage limit"><article class="setup-card" role="status"><h4>Switched to ${escape(name(this.switchedTo))}</h4><div class="footer"><span class="hint">Your next message uses this account. Send the failed message again when you are ready.</span><button data-action="limit-dismiss">Close</button></div></article></section>`;
+      if (!limit)
+        return "";
+      const others = this.state.providers.filter((p) => p.id !== limit.provider && limit.alternatives?.includes(p.id));
+      const vendor = this.state.providers.find((p) => p.id === limit.provider)?.vendor;
+      const unlisted = this.state.providers.some((p) => p.vendor === vendor && p.id !== limit.provider && !others.includes(p));
+      const reset = limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) ? `Next reset: ${clock(limit.resetsAt)}.` : "The provider did not say when it resets.";
+      return `<section class="setup-attempts" aria-label="Usage limit"><article class="setup-card" role="alert"><h4>${escape(name(limit.provider))} reached its usage limit</h4><p class="small muted">${escape(reset)} ${others.length ? `Wait, or use another of your accounts for your next message. Nothing switches by itself.${unlisted ? " Accounts that this app may not use, or that do not offer this model, are not shown." : ""}` : unlisted ? "Wait for the reset. This app has not been allowed to use your other accounts for this provider, or they do not offer this model." : "You have no other account for this provider."}</p>${others.length ? `<ul class="accounts">${others.map((p) => `<li>${this.avatar(p)}<div class="account-copy"><strong>${escape(p.name)}</strong><span class="${p.authMode === "api-key" ? "small" : "hint"}">${escape(p.authMode === "api-key" ? "API key \xB7 billed per use" : p.connection?.account?.subscription ? `${p.connection.account.subscription} plan` : p.connection?.account?.method ?? "Local account")}</span>${this.usageLines(p.id)}</div><button class="primary" data-action="limit-switch" data-id="${escape(p.id)}" aria-label="Switch to ${escape(p.name)}" ${this.busy ? "disabled" : ""}>Switch</button></li>`).join("")}</ul>` : ""}<div class="footer"><span class="hint">The failed message is not sent again by itself. Send it again when you are ready.</span><button data-action="limit-dismiss">${others.length ? `Stay on ${escape(name(limit.provider))}` : "Close"}</button></div></article></section>`;
+    }
     identity(id, fields) {
       const reported = fields.filter(([, value]) => Boolean(value));
       if (!reported.length)
@@ -974,7 +1052,7 @@ function registerProviderPanel(registry = customElements) {
       return `<section class="connection-details" aria-label="Provider connection details"><div class="connection-facts"><div><span class="hint">Runtime</span><strong>${escape(details?.runtime ? `${details.runtime.name} \xB7 ${details.runtime.version}` : provider.authMode === "api-key" ? "API endpoint \xB7 version not reported" : "Version not reported")}</strong></div><div><span class="hint">Sign-in</span><strong>${escape(signIn)}</strong></div><div><span class="hint">Subscription</span><strong>${escape(account?.subscription ?? "Not reported")}</strong></div><div><span class="hint">Account</span>${this.identity(`provider:${provider.id}`, [
         ["Name", account?.name],
         ["Email", account?.email]
-      ])}</div></div><p class="hint">${details?.source === "native-runtime" ? "Reported by the native runtime" : details?.source === "provider-api" ? "Reported by the provider" : "Refresh to read available connection details"}${details ? ` \xB7 ${escape(new Date(details.checkedAt).toLocaleTimeString())}` : ""}. Model execution has not been tested by this check.</p></section>`;
+      ])}</div></div><p class="hint">${details?.source === "native-runtime" ? "Reported by the native runtime" : details?.source === "provider-api" ? "Reported by the provider" : "Refresh to read available connection details"}${details ? ` \xB7 ${escape(new Date(details.checkedAt).toLocaleTimeString())}` : ""}. Model execution has not been tested by this check.</p>${this.state?.usage ? `<div class="remaining-usage"><span class="hint">Remaining usage</span>${this.usageLines(provider.id)}</div>` : ""}</section>`;
     }
     icon(provider) {
       const prefs = this.preferences(provider.id);
@@ -1022,7 +1100,7 @@ function registerProviderPanel(registry = customElements) {
       const management = this.state?.management;
       return (management?.providerDefinitions ?? []).filter((p) => management?.supportedKinds.includes(p.kind)).map((p) => ({
         ...p,
-        methods: p.methods.filter((m) => !signInInteractions.has(m.interaction) || Boolean(this.state?.setup) && p.kind === "codex")
+        methods: p.methods.filter((m) => !signInInteractions.has(m.interaction) || this.state?.setup)
       }));
     }
     setupCards() {
@@ -1050,11 +1128,15 @@ function registerProviderPanel(registry = customElements) {
         const device = interaction?.type === "device-code" && interaction.verificationUrl === "https://auth.openai.com/codex/device" ? interaction : void 0;
         const browser = interaction?.type === "browser-code" ? interaction : void 0;
         const heading = browser ? "Sign in, then paste the code here" : statuses[a.phase] ?? a.phase;
-        return `<article class="setup-card"><div class="eyebrow">${escape(a.name)} \xB7 ${escape(this.state?.connection?.label ?? "Connected host")}</div><h4>${escape(heading)}</h4>${device ? `<p>Open the official ChatGPT page and enter this code:</p><pre class="command" aria-label="Device sign-in code">${escape(device.userCode)}</pre><a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open ChatGPT sign-in \u2197</a><p class="hint">Sign in only if you started this connection. Return here to confirm the verified account.</p>` : ""}${browser ? this.browserCode(a.id, browser.url) : ""}${a.phase === "ready" && a.account ? `<p><strong>ChatGPT account</strong> \xB7 ${escape(a.account.plan)}</p>${this.identity(`setup:${a.id}`, [
+        return `<article class="setup-card"><div class="eyebrow">${escape(a.name)} \xB7 ${escape(this.state?.connection?.label ?? "Connected host")}</div><h4>${escape(heading)}</h4>${device ? `<p>Open the official ChatGPT page and enter this code:</p><pre class="command" aria-label="Device sign-in code">${escape(device.userCode)}</pre><a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open ChatGPT sign-in \u2197</a><p class="hint">Sign in only if you started this connection. Return here to confirm the verified account.</p>` : ""}${browser ? this.browserCode(a.id, browser.url) : ""}${a.phase === "ready" && a.account ? `<p><strong>${escape(this.accountName(a.method))}</strong> \xB7 ${escape(a.account.plan)}</p>${this.identity(`setup:${a.id}`, [
           ["Email", a.account.email],
           ["Provider account", a.account.providerAccountId]
         ])}<p>Connect this account as <strong>${escape(a.name)}</strong> on ${escape(this.state?.connection?.label ?? "this host")}?</p><button class="primary" data-action="setup-accept" data-id="${escape(a.id)}" ${this.busy ? "disabled" : ""}>Confirm account</button>` : ""}${a.error ? `<p class="notice error" role="alert">${escape(a.error.message)}</p>` : ""}${active ? `<div class="footer"><span class="hint">Sign-in expires ${escape(new Date(a.expiresAt).toLocaleTimeString())} \xB7 Existing accounts stay connected.</span><button data-action="setup-cancel" data-id="${escape(a.id)}" ${this.busy ? "disabled" : ""}>Cancel sign-in</button></div>` : `<p class="hint">${a.phase === "succeeded" ? "Account verified. No model was run and application permissions stay unchanged." : "You can start a new attempt from Add provider."}</p>`}</article>`;
       }).join("")}</section>`;
+    }
+    accountName(method) {
+      const kind = this.definitions().find((d) => d.methods.some((m) => m.id === method))?.kind;
+      return { codex: "ChatGPT account", "claude-code": "Claude account" }[kind ?? ""] ?? "Account";
     }
     browserCode(id, url) {
       let parsed;
@@ -1108,13 +1190,17 @@ function registerProviderPanel(registry = customElements) {
       if (!definition)
         return '<div class="notice">This provider is no longer advertised by the host. Refresh to load current setup options.</div>';
       const method = definition.methods.find((m) => m.id === this.setupMethod);
-      const methods = definition.methods.map((m) => `<button class="method-choice ${m.id === this.setupMethod ? "chosen" : ""}" data-action="setup-method" data-method="${escape(m.id)}" aria-pressed="${m.id === this.setupMethod}" ${!setupInteractions.has(m.interaction) ? "disabled" : ""}><strong>${escape(m.label)}</strong><span class="small muted">${escape(m.description)}</span>${!setupInteractions.has(m.interaction) ? '<span class="hint">Requires a newer panel</span>' : ""}</button>`).join("");
+      const choices = (methods2) => methods2.map((m) => `<button class="method-choice ${m.id === this.setupMethod ? "chosen" : ""}" data-action="setup-method" data-method="${escape(m.id)}" aria-pressed="${m.id === this.setupMethod}" ${!setupInteractions.has(m.interaction) ? "disabled" : ""}><strong>${escape(m.label)}</strong><span class="small muted">${escape(m.description)}</span>${!setupInteractions.has(m.interaction) ? '<span class="hint">Requires a newer panel</span>' : ""}</button>`).join("");
+      const signIn = definition.methods.find((m) => signInInteractions.has(m.interaction));
+      const main = signIn ? definition.methods.filter((m) => m === signIn || m.interaction === "external") : definition.methods;
+      const more = definition.methods.filter((m) => !main.includes(m));
+      const methods = `<div class="method-list" aria-label="Connection methods">${choices(main)}</div>${more.length ? `<details class="advanced" ${more.some((m) => m.id === this.setupMethod) ? "open" : ""}><summary>More ways to connect</summary><div class="method-list">${choices(more)}</div></details>` : ""}`;
       let fields = this.field("Connection name", "name", p.name, "A recognizable name for this account or gateway.");
       let advanced = this.field("Instance ID", "id", p.id, "Unique on this host. Use a new ID for a different account.") + this.field("Account ID", "accountId", p.accountId, signInInteractions.has(method?.interaction ?? "") ? "A stable account ID is created if left empty." : "Optional stable identity for usage tracking.");
       if (native(p.kind)) {
         advanced += this.field("Binary path", "binary", "binary" in p ? p.binary : void 0, "Official runtime executable on this host. Empty uses its standard command.");
         if (!signInInteractions.has(method?.interaction ?? "") && !("apiKeyRef" in p))
-          advanced += this.field("Account directory", "accountDirectory", "accountDirectory" in p ? p.accountDirectory : void 0, "Absolute path to the signed-in account on this host.");
+          advanced += this.field("Account directory", "accountDirectory", "accountDirectory" in p ? p.accountDirectory : void 0, p.kind === "claude-code" ? "Absolute path to a signed-in account on this host. Create one in a terminal there with CLAUDE_CONFIG_DIR=<path> claude auth login." : "Absolute path to the signed-in account on this host.");
         if (p.kind === "codex")
           advanced += this.field("Reasoning effort", "reasoningEffort", p.reasoningEffort, "Optional. Supported values depend on the selected model.");
       }
@@ -1132,7 +1218,7 @@ function registerProviderPanel(registry = customElements) {
         }
       }
       const owner = method?.credentialOwner === "native-runtime" ? "Credentials stay with the official runtime." : method?.credentialOwner === "host" ? "Credentials are resolved privately by the connected host." : "No credentials are needed.";
-      return `${host}<div class="row setup-title"><div><span class="eyebrow">${escape(categories[definition.category])}</span><h4 tabindex="-1" data-field="method-heading">${escape(definition.name)}</h4><span class="hint">${escape(definition.protocol)}</span></div><button data-action="back-providers">Change provider</button></div><div class="method-list" aria-label="Connection methods">${methods}</div>${this.runtimeCard(p.kind)}${definition.requirements ? `<div class="notice">${escape(definition.requirements)}</div>` : ""}<p class="hint">${owner} ${helpLink(definition.docsUrl)}</p><div class="group">${fields}</div><details class="advanced"><summary>Advanced settings</summary><div class="group">${advanced}</div></details><div class="notice">All models are allowed by default for this instance. You can add connection overrides in Models. Application execution grants stay separate. ${signInInteractions.has(method?.interaction ?? "") ? "Sign-in verifies the account; models remain untested until you explicitly run them." : "Saving does not run a model or verify account access."}</div><div class="footer"><button data-action="cancel-add">Cancel</button><button class="primary" data-action="connect-provider" ${this.busy || !method || !setupInteractions.has(method.interaction) ? "disabled" : ""}>${this.busy ? "Saving\u2026" : signInInteractions.has(method?.interaction ?? "") ? "Start sign-in" : "Save connection"}</button></div>`;
+      return `${host}<div class="row setup-title"><div><span class="eyebrow">${escape(categories[definition.category])}</span><h4 tabindex="-1" data-field="method-heading">${escape(definition.name)}</h4><span class="hint">${escape(definition.protocol)}</span></div><button data-action="back-providers">Change provider</button></div>${methods}${this.runtimeCard(p.kind)}${definition.requirements ? `<div class="notice">${escape(definition.requirements)}</div>` : ""}<p class="hint">${owner} ${helpLink(definition.docsUrl)}</p><div class="group">${fields}</div><details class="advanced"><summary>Advanced settings</summary><div class="group">${advanced}</div></details><div class="notice">All models are allowed by default for this instance. You can add connection overrides in Models. Application execution grants stay separate. ${signInInteractions.has(method?.interaction ?? "") ? "Sign-in verifies the account; models remain untested until you explicitly run them." : "Saving does not run a model or verify account access."}</div><div class="footer"><button data-action="cancel-add">Cancel</button><button class="primary" data-action="connect-provider" ${this.busy || !method || !setupInteractions.has(method.interaction) ? "disabled" : ""}>${this.busy ? "Saving\u2026" : signInInteractions.has(method?.interaction ?? "") ? "Start sign-in" : "Save connection"}</button></div>`;
     }
     runtime(provider) {
       if (this.adding && this.state?.management?.providerDefinitions)
@@ -1215,7 +1301,7 @@ function registerProviderPanel(registry = customElements) {
           const config = state.management?.providers.find((p) => p.id === provider.id);
           return `<div class="provider ${provider.id === this.selected && !this.adding ? "selected" : ""}"><button class="select" data-action="select" data-id="${escape(provider.id)}" aria-pressed="${provider.id === this.selected && !this.adding}">${this.avatar(provider)}<span class="provider-copy"><strong>${escape(provider.name)}${provider.connection?.runtime ? ` <span class="provider-version">${escape(provider.connection.runtime.version)}</span>` : ""}</strong><small>${config?.enabled === false ? "Disabled" : provider.connection?.account?.status === "signed-in" ? `Signed in${provider.connection.account.subscription ? ` \xB7 ${escape(provider.connection.account.subscription)}` : ""}` : provider.connection?.account?.status === "signed-out" ? "Sign-in required" : provider.authMode === "cli-session" ? "Local account" : provider.authMode === "api-key" ? "API connection" : "Provider connection"}</small><small>${provider.modelCatalog?.models.length ?? 0} reported models</small></span></button>${config && config.kind !== "extension" ? `<button class="switch" role="switch" aria-label="Enable ${escape(provider.name)}" aria-checked="${config.enabled !== false}" data-action="enable" data-id="${escape(provider.id)}" ${this.busy ? "disabled" : ""}></button>` : ""}</div>`;
         }).join("")}${state.management ? '<button class="new-provider" data-action="add">\uFF0B Add provider</button>' : ""}</aside><main class="detail"><div class="detail-head"><div><h3>${this.adding ? "Add a provider" : escape(selected?.name ?? (state.management ? "No providers configured" : "No providers granted"))}</h3><div class="hint">${this.adding ? "Configure an account on the connected host." : escape(this.draft?.accountId ?? selected?.id ?? (state.management ? "Configure an account on the connected host." : "Ask the host operator for a provider grant."))}</div></div>${!this.adding && selected?.health ? `<span class="pill">${escape(selected.health.status)}</span>` : ""}</div>${!this.adding && selected?.health ? `<p class="hint">${escape(selected.health.message)} \xB7 Checked ${escape(new Date(selected.health.checkedAt).toLocaleTimeString())}</p>` : ""}${!this.adding && selected ? this.connectionDetails(selected) : ""}${!this.adding && selected ? `<div class="tabs" role="tablist" aria-label="Provider settings"><button role="tab" id="tab-runtime" aria-controls="tab-content" tabindex="${this.tab === "runtime" ? 0 : -1}" aria-selected="${this.tab === "runtime"}" data-action="tab" data-tab="runtime">Settings</button><button role="tab" id="tab-models" aria-controls="tab-content" tabindex="${this.tab === "models" ? 0 : -1}" aria-selected="${this.tab === "models"}" data-action="tab" data-tab="models">Models <span class="small">${this.models(selected).length}</span></button></div>` : ""}${!this.adding && selected ? `<div id="tab-content" role="tabpanel" aria-labelledby="tab-${this.tab}">` : ""}${this.tab === "models" && !this.adding && selected ? this.modelList(selected) : this.appearance(selected) + this.runtime(selected)}${!this.adding && selected ? "</div>" : ""}${this.message ? `<p class="small success" role="status">${escape(this.message)}</p>` : ""}${this.removalSection()}${this.connectionSection()}</main></div>`;
-      this.root.innerHTML = `<section class="shell" aria-label="AgenticDriver provider management">${header}${this.failure ? `<div class="notice error" role="alert">${escape(this.failure)}</div>` : ""}${connected ? this.setupCards() : ""}${content}</section>`;
+      this.root.innerHTML = `<section class="shell" aria-label="AgenticDriver provider management">${header}${this.failure ? `<div class="notice error" role="alert">${escape(this.failure)}</div>` : ""}${connected ? this.limitCard() + this.setupCards() : ""}${content}</section>`;
       if (focusField === "query" || focusField === "provider-query") {
         const input = this.root.querySelector(`[data-field="${focusField}"]`);
         input?.focus();
@@ -1237,5 +1323,6 @@ if (typeof customElements !== "undefined")
 export {
   createPanelTransport,
   providerPanelHtml,
-  registerProviderPanel
+  registerProviderPanel,
+  remainingUsage
 };
