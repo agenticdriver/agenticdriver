@@ -74,6 +74,8 @@ The result says what was used:
 - Its scripts run as the agent's commands do: they ask first where a command asks, and they
   have no network and no access to the sign-in.
 - It cannot add a tool, an MCP server or a network host.
+- When Codex asks to run a command outside its own sandbox from within a skill's folder, the
+  request is declined without asking you, like any request outside the run's folder.
 
 It is still **input to the model from the host's owner**. A careless or hostile skill can
 make the agent do bad work in the run's folder, so read a skill before you add it.

@@ -13,9 +13,15 @@ Usage monitoring is out of scope: Usagestat owns it.
 ## Next Agent Prompt
 
 Status (2026-12-22): **05, 07, 12, 13, 14 and 15 have landed on
-`feat/runtimes-accounts-modes`** (worktree `/mnt/shared/Git/agenticdriver-runtimes`, not
-pushed). Every remaining slice waits for the user: **08** needs an Antigravity account, and
+`feat/runtimes-accounts-modes`, and 16 on `feat/setup-profiles`** (worktree
+`/mnt/shared/Git/agenticdriver-runtimes`, not pushed). Every remaining slice waits for the user: **08** needs an Antigravity account, and
 09, 10 and 11 follow it.
+
+**16:** the host config names folders of skills and rules in hashstack's format 1, and a
+sandboxed run asks for one by ID. Skills are listed in the instructions and mounted read-only;
+neither vendor's own skill loader is used. `src/setup-profile.ts` is the one owner. An adapter
+for another agent (09) should do the same and keep the account's own skills out. Evidence:
+`docs/validation/provider-harness-16-2026-12-22.md`.
 
 **07:** Claude runs in slice 14's sandbox with only its own hosts, and Claude Code's own
 command sandbox hides the account profile and the network from its commands. **That inner
@@ -391,7 +397,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 13 Several accounts per provider, one-click switching — [slice](slices/13-accounts-and-switching.md) (limit details, suggestions, panel switch and Antigravity profile check landed; real switch passed on one shared account: [findings](../../docs/validation/provider-harness-13-2026-12-22.md); **two real accounts and one sign-out pending a person**)
 - [x] 14 Sandboxed mode (replaces workspace mode) — [slice](slices/14-sandboxed-mode.md) (Codex only; sandbox, proxy, returned files, protocol and clients landed; real check passed: [findings](../../docs/validation/provider-harness-14-2026-12-22.md); token refresh through the proxy not seen)
 - [x] 15 On-device mode — [slice](slices/15-device-mode.md) (Codex only; config, grant, relay, protocol, clients and panel label landed; real check passed: [findings](../../docs/validation/provider-harness-15-2026-12-22.md); running without asking not exercised for real)
-- [ ] 16 Setup profiles: shared skills and rules — [slice](slices/16-setup-profiles.md)
+- [x] 16 Setup profiles: shared skills and rules — [slice](slices/16-setup-profiles.md) (hashstack's format 1, both vendors, protocol, clients and panel landed; Codex no longer sees the account's own skills; real check passed, and a logo skill gave no reliable gain: [findings](../../docs/validation/provider-harness-16-2026-12-22.md); two different accounts not exercised)
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
 
 ## Slice graph
