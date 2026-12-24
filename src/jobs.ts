@@ -12,6 +12,7 @@ import {
   JobOperationSchema,
   JobSubmitSchema,
   JobWorkerOptionsSchema,
+  NativeRunLimitsSchema,
   type JobEventPage,
   type JobEventsRequest,
   type JobIdentity,
@@ -19,7 +20,11 @@ import {
   type JobOperation,
   type JobSubmit,
   type JobWorkerOptions,
+  type NativeRunLimits,
 } from "./job-types.js";
+import { activeTime } from "./active-time.js";
+import { grantsMode } from "./authorization.js";
+import { DeviceAccessSchema } from "./approval-types.js";
 import type { JobStore, JobRecord } from "./job-store.js";
 import type { RunRequest } from "./types.js";
 export * from "./job-types.js";
@@ -32,6 +37,10 @@ const principalSchema = z.object({
   tools: z.array(z.string()).default([]),
   jobs: z.array(JobOperationSchema),
   retrieval: z.array(z.string()).default([]),
+  approveTools: z.array(z.string()).default([]),
+  workspaces: z.array(z.string()).default([]),
+  profiles: z.array(z.string()).default([]),
+  deviceAccess: DeviceAccessSchema.optional(),
 });
 export type JobPrincipal = z.input<typeof principalSchema>;
 export interface JobServiceOptions extends JobWorkerOptions {
@@ -42,10 +51,15 @@ export interface JobServiceOptions extends JobWorkerOptions {
   resolvePrincipal(
     id: string,
   ): JobPrincipal | undefined | Promise<JobPrincipal | undefined>;
+  /** Accept sandboxed and on-device runs, within this limit. */
+  nativeRuns?: NativeRunLimits;
   /** Share host admission with foreground runs. Defaults to the driver's scheduler or standard caps. */
   scheduler?: FairScheduler;
   onError?(error: unknown): void;
 }
+
+const nativeRun = (request: RunRequest) =>
+  request.mode !== undefined && request.mode !== "restricted";
 
 /** Explicit detached execution. This service owns no application checkpoints or canonical domain state. */
 export class JobService {
@@ -75,7 +89,12 @@ export class JobService {
       pollIntervalMs: options.pollIntervalMs,
       maxWorkers: options.maxWorkers,
     });
-    if (!parsed.success || typeof options.resolvePrincipal !== "function")
+    if (
+      !parsed.success ||
+      typeof options.resolvePrincipal !== "function" ||
+      (options.nativeRuns !== undefined &&
+        !NativeRunLimitsSchema.safeParse(options.nativeRuns).success)
+    )
       throw new DriverError(
         "INVALID_JOB_CONFIG",
         "Configure a current principal resolver and bounded worker settings.",
@@ -160,52 +179,86 @@ export class JobService {
           "FORBIDDEN",
           "The request credential does not grant this job operation.",
         );
+      const both = (
+        key:
+          | "providers"
+          | "tools"
+          | "retrieval"
+          | "approveTools"
+          | "workspaces"
+          | "profiles",
+      ) => parsed.data[key].filter((value) => limit.data[key].includes(value));
+      const access = [parsed.data.deviceAccess, limit.data.deviceAccess];
       return {
         ...parsed.data,
-        providers: parsed.data.providers.filter((value) =>
-          limit.data.providers.includes(value),
-        ),
-        tools: parsed.data.tools.filter((value) =>
-          limit.data.tools.includes(value),
-        ),
+        providers: both("providers"),
+        tools: both("tools"),
         jobs: parsed.data.jobs.filter((value) =>
           limit.data.jobs.includes(value),
         ),
-        retrieval: parsed.data.retrieval.filter((value) =>
-          limit.data.retrieval.includes(value),
-        ),
+        retrieval: both("retrieval"),
+        approveTools: both("approveTools"),
+        workspaces: both("workspaces"),
+        profiles: both("profiles"),
+        deviceAccess: access.includes(undefined)
+          ? undefined
+          : access.includes("ask")
+            ? ("ask" as const)
+            : ("unattended" as const),
       };
     }
     return parsed.data;
   }
+  /** Reading or cancelling needs the run's resources, not the right to decide for it. */
   private scope(
     request: RunRequest,
     principal: z.infer<typeof principalSchema>,
+    executes = true,
   ) {
     if (
       !principal.providers.includes(request.provider) ||
       request.tools?.some((name) => !principal.tools.includes(name)) ||
       (request.retrieval &&
-        !principal.retrieval.includes(request.retrieval.corpus))
+        !principal.retrieval.includes(request.retrieval.corpus)) ||
+      (request.workspace &&
+        !principal.workspaces.includes(request.workspace)) ||
+      (request.profile && !principal.profiles.includes(request.profile)) ||
+      (executes
+        ? !grantsMode(request.mode, principal) ||
+          // The grant may have changed since the job was accepted.
+          (request.mode === "device" &&
+            principal.deviceAccess === "ask" &&
+            !request.approvals)
+        : request.mode === "device" && !principal.deviceAccess)
     )
       throw new DriverError(
         "FORBIDDEN",
-        "Current job credentials do not grant the requested provider, tools or corpus.",
+        "Current job credentials do not grant the requested provider, tools, corpus, folder or run mode.",
       );
   }
   private validate(request: RunRequest) {
     // These tickets and opaque sessions belong to a foreground host process. Persisting a
     // dispatch event would invite an application to repeat side effects after reconnect.
+    const native = nativeRun(request);
     if (
       request.session ||
       request.applicationTools ||
-      request.approvals ||
-      (request.mode && request.mode !== "restricted") ||
+      (request.approvals && !native) ||
       request.idempotencyKey
     )
       throw new DriverError(
         "JOB_REQUEST_UNSUPPORTED",
-        "Detached jobs use their own deduplication key, stateless history and registered host tools. Process-local sessions, application executors, interactive approvals and sandboxed or on-device runs require foreground runs.",
+        "Detached jobs use their own deduplication key, stateless history and registered host tools. Process-local sessions, application executors and interactive approvals of host tools require foreground runs.",
+      );
+    if (native && !this.options.nativeRuns)
+      throw new DriverError(
+        "JOB_REQUEST_UNSUPPORTED",
+        "The host owner has not enabled sandboxed or on-device jobs. Use a foreground run.",
+      );
+    if (native && request.approvals && !request.approvals.expiresAfterMs)
+      throw new DriverError(
+        "JOB_REQUEST_UNSUPPORTED",
+        "A detached run holds a place on its account while it waits. Set approvals.expiresAfterMs to say for how long.",
       );
     return this.driver.validate(request);
   }
@@ -267,7 +320,7 @@ export class JobService {
       ceiling,
     );
     const record = await this.store.read(principal.subject, parsed.data.id);
-    this.scope(record.request, principal);
+    this.scope(record.request, principal, false);
     return { record, principal };
   }
   async read(
@@ -477,6 +530,7 @@ export class JobService {
   }
   private async execute(record: JobRecord, controller: AbortController) {
     let ticket: AdmissionTicket | undefined;
+    let clock: ReturnType<typeof activeTime> | undefined;
     try {
       const principal = await this.principal(
         record.principal,
@@ -501,23 +555,38 @@ export class JobService {
       if (!ticket) return;
       await ticket.wait();
       // A queued ticket can outlive a permission change. Recheck immediately before claiming execution.
-      this.scope(
-        request,
-        await this.principal(record.principal, "submit", record.subject),
+      const current = await this.principal(
+        record.principal,
+        "submit",
+        record.subject,
       );
+      this.scope(request, current);
       controller.signal.throwIfAborted();
       if (!(await this.store.start(this.owner, record.info.id))) return;
+      if (nativeRun(request))
+        clock = activeTime(this.options.nativeRuns!.maxActiveMs, () =>
+          controller.abort(
+            new DriverError(
+              "JOB_TIME_LIMIT",
+              "The detached run reached the host's time limit.",
+            ),
+          ),
+        );
       for await (const event of this.driver.stream(request, {
         runId: record.info.runId,
         diagnosticQueuedAt: Date.parse(record.info.createdAt),
         subject: record.subject,
-        providers: principal.providers,
+        providers: current.providers,
+        workspaces: current.workspaces,
+        profiles: current.profiles,
+        deviceAccess: current.deviceAccess,
         signal: controller.signal,
         admission: async () => {},
       })) {
         // The generator is suspended here. Commit a tool.called event before requesting
         // the next item, which is what permits the underlying tool implementation to run.
         await this.store.append(this.owner, record.info.id, event);
+        clock?.observe(event);
       }
     } catch (error) {
       if (this.controller.signal.aborted) return;
@@ -532,6 +601,7 @@ export class JobService {
         publicError(error, controller.signal).toJSON(),
       );
     } finally {
+      clock?.stop();
       controller.abort();
       ticket?.release();
     }

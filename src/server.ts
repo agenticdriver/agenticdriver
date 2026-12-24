@@ -15,6 +15,7 @@ import {
   type JobStore,
   type JobHandoff,
   type JobWorkerOptions,
+  type NativeRunLimits,
   type JobOperation,
   type JobSubmit,
   type JobIdentity,
@@ -25,11 +26,7 @@ import {
   type SessionCreate,
   type SessionIdentity,
 } from "./session-types.js";
-import {
-  NATIVE_PERMISSION_TOOLS,
-  type ApprovalDecision,
-  type DeviceAccess,
-} from "./approval-types.js";
+import { type ApprovalDecision, type DeviceAccess } from "./approval-types.js";
 import {
   type ApplicationToolGrant,
   type ToolExecutionIdentity,
@@ -59,6 +56,7 @@ import { diagnosticCorrelation, type HostDiagnostic } from "./diagnostics.js";
 import {
   accessPolicy,
   authenticatedPrincipal,
+  grantsMode,
   type HostAuthentication,
 } from "./authorization.js";
 export type {
@@ -96,6 +94,8 @@ export interface ServerOptions {
   diagnosticHeaders?: boolean;
   /** Explicit store and current token policy; accepted work survives HTTP disconnects. */
   jobs?: JobWorkerOptions & {
+    /** Accept sandboxed and on-device runs as jobs, within this limit. */
+    nativeRuns?: NativeRunLimits;
     store: JobStore | ((handoff?: JobHandoff) => Promise<JobStore>);
     handoff?: JobHandoff;
     onError?(error: unknown): void;
@@ -569,7 +569,11 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
             "This host has not enabled durable jobs.",
           );
         const identity = principal.id;
-        const ceiling = { ...principal, retrieval: principal.retrieval.search };
+        const ceiling = {
+          ...principal,
+          retrieval: principal.retrieval.search,
+          deviceAccess,
+        };
         // Cancel observation/resolver work when its reader disconnects. The
         // persisted job has its own lifecycle and never receives this signal.
         const observation = new AbortController();
@@ -683,14 +687,7 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
             ) ||
             (request.retrieval &&
               !principal.retrieval.search.includes(request.retrieval.corpus)) ||
-            (request.mode === "device" && !deviceAccess) ||
-            // The caller must be able to decide every native request its run can raise.
-            // Workspace and profile grants are matched by their owners.
-            ((request.mode === "sandboxed" ||
-              (request.mode === "device" && deviceAccess === "ask")) &&
-              NATIVE_PERMISSION_TOOLS.some(
-                (name) => !principal.approveTools.includes(name),
-              )))) ||
+            !grantsMode(request.mode, { ...principal, deviceAccess }))) ||
         (retrievalOperation &&
           !principal.retrieval[
             retrievalOperation === "ingest" ? "index" : retrievalOperation
@@ -882,7 +879,11 @@ export async function serve(driver: AgenticDriver, options: ServerOptions) {
           const token = resolved ? authenticatedPrincipal(resolved) : undefined;
           if (token && token.id !== id) return undefined;
           return token
-            ? { ...token, retrieval: token.retrieval.search }
+            ? {
+                ...token,
+                retrieval: token.retrieval.search,
+                deviceAccess: deviceGrants.get(id),
+              }
             : undefined;
         },
       });
@@ -969,6 +970,17 @@ function statusFor(code: string) {
   if (["INVALID_CONFIG", "UNSUPPORTED_CONFIGURATION"].includes(code))
     return 400;
   if (code === "CONFIG_WRITE_FAILED") return 503;
+  // A reader of stored events tries again after 502, 503 and 504. None of these will change.
+  if (
+    ["INVALID_JOB", "INVALID_JOB_CURSOR", "JOB_REQUEST_UNSUPPORTED"].includes(
+      code,
+    )
+  )
+    return 400;
+  if (["CONTEXT_REPLAY_UNAVAILABLE", "CONTEXT_CHANGED"].includes(code))
+    return 409;
+  if (code === "CONTEXT_NOT_FOUND") return 404;
+  if (code === "CONTEXT_EXPIRED") return 410;
   if (code === "JOB_NOT_FOUND") return 404;
   if (code === "JOB_EXPIRED") return 410;
   if (["JOB_STORE_FULL", "JOB_WORKER_BUSY"].includes(code)) return 429;

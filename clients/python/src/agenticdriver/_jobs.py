@@ -33,8 +33,11 @@ def valid_job_page(value, request):
     decoder = EventDecoder({"provider": job["provider"], "model": job["model"]})
     decoder.sequence, decoder.run_id = request["after"], job["runId"]
     for event in value["events"]:
-        if not isinstance(event, dict) or event.get("type") not in EVENT_TYPES or event["type"].startswith("approval.") or event["type"] == "tool.execution.requested":
+        if not isinstance(event, dict) or event.get("type") not in EVENT_TYPES or event["type"] == "tool.execution.requested":
             return False
+        approval = event.get("approval")
+        # The page does not repeat the run's approval policy.
+        decoder.request["approvals"] = {"idlePolicy": approval.get("idlePolicy") if isinstance(approval, dict) else "pause"}
         # There is no run selection in this lookup. Validate the stored evidence relationships
         # without inventing a new retrieval query or requiring a provider call.
         result = event.get("result")

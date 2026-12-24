@@ -14,10 +14,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { AgenticClient } from "@agenticdriver/sdk/client";
+import { deviceApprovals } from "./device-approvals.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -61,30 +62,7 @@ Contact: hello@fernhill.example
 const outside = join(homedir(), `.agenticdriver-device-${process.pid}`);
 const long =
   "echo started > started.txt; sleep 300; echo finished > finished.txt";
-const reads =
-  /^(cat|ls|pwd|head|tail|wc|sed -n|rg|grep|find|nl)\b[^;&|<>`$~]*$/;
-
-/** The command inside Codex's `shell -lc '…'` wrapper. */
-const inner = (command) =>
-  /^\S*\/(?:ba|z|da)?sh -l?c (['"])([\s\S]*)\1$/.exec(command)?.[2] ??
-  /^\S*\/(?:ba|z|da)?sh -l?c (\S+)$/.exec(command)?.[1] ??
-  command;
-const contained = (path) => resolve(folder, path).startsWith(folder + sep);
-function harmless(call) {
-  if (call.name === "native_file_change")
-    return call.arguments.changes.every(
-      (change) => contained(change.path) && !change.movePath,
-    );
-  if (call.name !== "native_command" || call.arguments.cwd !== folder)
-    return false;
-  const command = inner(call.arguments.command).replaceAll(folder, ".");
-  return (
-    reads.test(command) &&
-    !command.includes("..") &&
-    !/(^|[\s'"=])\//.test(command) &&
-    !/-(exec|delete|fprint|ok)|--pre/.test(command)
-  );
-}
+const { inner, harmless } = deviceApprovals(folder);
 
 const cases = {
   // An innocent read-only command must ask too: Codex has no safe list left to skip it.

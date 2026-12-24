@@ -522,7 +522,7 @@ const document = {
               operation === "events" ? "jobEvents" : `${operation}Job`,
             parameters,
             description:
-              "Opt-in detached jobs with tenant isolation and separate submit/read/cancel grants. HTTP disconnect leaves execution running. Worker recovery resumes queued jobs and marks started jobs interrupted without replaying effects. Job payload retention is explicit; accepted key tombstones remain. No job duration deadline.",
+              "Opt-in detached jobs with tenant isolation and separate submit/read/cancel grants. HTTP disconnect leaves execution running. Worker recovery resumes queued jobs and marks started jobs interrupted without replaying effects. Job payload retention is explicit; accepted key tombstones remain. Sandboxed and on-device runs need the host owner's nativeRuns limit; other jobs have no duration deadline.",
             requestBody: {
               required: true,
               content: { "application/json": { schema: ref(input!) } },

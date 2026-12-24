@@ -620,3 +620,16 @@ use of Claude Code's own sandbox, its version check and `socat`.
   rebuilds it and compares.
 - **Shells in a vendor's package are covered wherever they are.** Codex 0.157.0 and 0.179.0
   keep them in different places.
+
+## Runs that outlive the connection (slice 18)
+
+- **Detached jobs, not a new kind of run.** They already outlive the client, keep an ordered
+  event log and refuse to start work twice. Rejected: letting `/v1/runs` go on after a
+  disconnect, because closing it is how every existing client cancels.
+- **On-device runs too.** Leaving them out was the first plan, because nothing confines them.
+  The user pointed out that T3 Code does the same, and an app only has this access if the host
+  owner gave it (2026-12-24).
+- **A required time limit instead of a default.** The SDK has no hidden deadlines, and an
+  unwatched agent needs a bound. The host owner therefore names one to turn this on.
+- **Waiting for an approval needs an expiry in jobs only.** In a foreground run the open
+  connection bounds the wait.

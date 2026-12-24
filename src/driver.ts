@@ -1367,22 +1367,24 @@ export class AgenticDriver {
               retrieval,
               context,
             );
+          const draft = request.outputArtifact
+            ? [
+                draftArtifact(
+                  request.outputArtifact,
+                  turn.text,
+                  output,
+                  resolved?.sources ?? [],
+                ),
+              ]
+            : [];
           const files = folder
-            ? await changedFiles(folder.root, folder.before)
+            ? await changedFiles(
+                folder.root,
+                folder.before,
+                Buffer.byteLength(JSON.stringify([turn.text, output, draft])),
+              )
             : undefined;
-          const artifacts = [
-            ...(request.outputArtifact
-              ? [
-                  draftArtifact(
-                    request.outputArtifact,
-                    turn.text,
-                    output,
-                    resolved?.sources ?? [],
-                  ),
-                ]
-              : []),
-            ...(files?.artifacts ?? []),
-          ];
+          const artifacts = [...draft, ...(files?.artifacts ?? [])];
           const continuation = session?.commit(
             [
               ...messages,

@@ -867,7 +867,6 @@ export class AgenticClient {
       if (
         (event.type === "run.started") !== (cursor === 1) ||
         event.type === "tool.execution.requested" ||
-        event.type.startsWith("approval.") ||
         (event.type === "run.started" &&
           (event.provider !== job.provider || event.model !== job.model)) ||
         (ended && (cursor !== job.cursor || !terminal)) ||

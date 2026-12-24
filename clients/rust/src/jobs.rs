@@ -174,6 +174,8 @@ pub(crate) fn page(value: Value, input: &JobEventsRequest) -> crate::Result<JobE
                 | "tool.called"
                 | "tool.completed"
                 | "usage.reported"
+                | "approval.requested"
+                | "approval.resolved"
                 | "run.completed"
                 | "run.failed"
                 | "run.cancelled"
@@ -206,4 +208,26 @@ pub(crate) fn page(value: Value, input: &JobEventsRequest) -> crate::Result<JobE
         return Err(invalid());
     }
     Ok(page)
+}
+
+#[cfg(all(test, any(feature = "blocking", feature = "async")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approval_events_conformance() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../protocol/fixtures/job-approvals.json"
+        ))
+        .unwrap();
+        let input: JobEventsRequest = serde_json::from_value(fixture["request"].clone()).unwrap();
+        let read = page(fixture["page"].clone(), &input).unwrap();
+        assert!(matches!(
+            read.events[0].payload().unwrap(),
+            crate::EventPayload::ApprovalRequested { approval } if approval.call.name == "native_command"
+        ));
+        let mut changed = fixture["page"].clone();
+        changed["events"][0]["approval"]["call"]["name"] = "not a name".into();
+        assert!(page(changed, &input).is_err());
+    }
 }

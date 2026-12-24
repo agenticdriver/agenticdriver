@@ -708,11 +708,13 @@ async function regularFile(path: string, limit: number) {
 export async function changedFiles(
   root: string,
   before: ReadonlyMap<string, string>,
+  /** Bytes the rest of the result needs, as sent. */
+  used = 0,
 ): Promise<{ artifacts: DraftArtifact[]; omitted?: OmittedArtifacts }> {
   const after = await folderState(root);
   const artifacts: DraftArtifact[] = [];
   const omitted: string[] = [];
-  let budget = MAX_RETURNED_CONTENT;
+  let budget = Math.max(0, MAX_RETURNED_CONTENT - used);
   for (const name of [...after.keys()].sort()) {
     if (after.get(name) === before.get(name)) continue;
     const data =

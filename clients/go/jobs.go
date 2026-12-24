@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
-	"strings"
 	"time"
 )
 
@@ -114,6 +113,11 @@ func (c *Client) JobEvents(ctx context.Context, input JobEventsRequest) (JobEven
 	if err = decode(res, &raw); err != nil {
 		return page, err
 	}
+	return jobPage(raw, input)
+}
+
+func jobPage(raw json.RawMessage, input JobEventsRequest) (JobEventPage, error) {
+	var page JobEventPage
 	fields, ok := object(raw)
 	var events []json.RawMessage
 	if !ok || json.Unmarshal(fields["job"], &page.Job) != nil || json.Unmarshal(fields["events"], &events) != nil || events == nil ||
@@ -133,7 +137,7 @@ func (c *Client) JobEvents(ctx context.Context, input JobEventsRequest) (JobEven
 	for _, rawEvent := range events {
 		fields, ok := object(rawEvent)
 		var event Event
-		if !ok || json.Unmarshal(exactSessionFields(fields, "type", "runId", "sequence", "timestamp", "optional", "provider", "model", "step", "phase", "call", "callId", "output", "usage", "text", "result", "error"), &event) != nil {
+		if !ok || json.Unmarshal(exactSessionFields(fields, "type", "runId", "sequence", "timestamp", "optional", "provider", "model", "step", "phase", "call", "callId", "output", "usage", "text", "result", "error", "approval", "resolution"), &event) != nil {
 			return page, invalidJob()
 		}
 		request := Request{Provider: page.Job.Provider, Model: page.Job.Model}
@@ -141,7 +145,7 @@ func (c *Client) JobEvents(ctx context.Context, input JobEventsRequest) (JobEven
 			request.Retrieval = &RetrievalRequest{Corpus: event.Result.Retrieval.Corpus, Limit: 16, MaxContextBytes: 2000000}
 		}
 		cursor++
-		if !knownEvent(event.Type) || strings.HasPrefix(event.Type, "approval.") || event.Type == "tool.execution.requested" ||
+		if !knownEvent(event.Type) || event.Type == "tool.execution.requested" ||
 			!eventValid(rawEvent, event, request, cursor == 1) || int64(event.Sequence) != cursor || event.RunID != page.Job.RunID || cursor > page.Job.Cursor {
 			return page, invalidJob()
 		}

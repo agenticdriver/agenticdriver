@@ -87,6 +87,14 @@ export const JobWorkerOptionsSchema = z
     maxWorkers: z.number().int().min(1).max(1000).default(32),
   })
   .strict();
+/** Lets sandboxed and on-device runs be jobs. Absent means that they are refused. */
+export const NativeRunLimitsSchema = z
+  .object({
+    /** How long such a run may work. Waiting for an approval does not count. */
+    maxActiveMs: z.number().int().min(1000).max(604_800_000),
+  })
+  .strict();
+export type NativeRunLimits = z.infer<typeof NativeRunLimitsSchema>;
 export type JobWorkerOptions = z.input<typeof JobWorkerOptionsSchema>;
 
 /** Operator-only startup request, not a job submission or application authority. */

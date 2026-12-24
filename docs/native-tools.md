@@ -173,7 +173,7 @@ A sandboxed run is rejected before the native agent starts unless all of these h
 - a named workspace is configured and granted to the caller, and its folder does not
   contain the host's home directory or the account profile;
 - the run selects no `tools` or `applicationTools`;
-- it is not a detached job.
+- as a [detached job](jobs.md#sandboxed-and-on-device-jobs-unreleased), the host allows it.
 
 The reserved `native_*` names belong to the SDK: neither a host tool nor an
 application tool may use a name that starts with `native_`.
@@ -256,7 +256,7 @@ After the agent has exited, every file it created or changed in the folder is ad
   as a path on your side.
 - `content` is the text, or base64 with `encoding: "base64"` for any other file.
   `sha256` is over the file's bytes. `mediaType` follows the file's extension.
-- At most 32 files and 1.4 MB of encoded content (about 1 MB of images). Files that do
+- At most 32 files and 1.4 MB of encoded content (about 1 MB of images), less the length of the answer. Files that do
   not fit are left out and counted in `result.omittedArtifacts`, with up to 20 names. In
   a granted workspace they are still in the folder; in a fresh folder they are gone.
 - Only regular files are returned. Symlinks are never followed, and `.git` is skipped.
@@ -333,7 +333,7 @@ declined.
 
 - **No application tools in the same run.** The application-tool bridge closes
   the native process for each proposal, which sandboxed mode cannot do.
-- **No detached jobs and no resume.** If a run in a granted workspace fails or is
+- **No resume.** If a run in a granted workspace fails or is
   cancelled after it was handed to the native agent, the error has
   `outcome: "uncertain"`: changes in the folder may already exist. A run in a fresh
   folder leaves nothing behind. If the host restarts mid-run, the stream is lost; a run
@@ -447,7 +447,7 @@ without `approvals` is refused. A request may be stricter: with `"unattended"` a
   `outcome: "uncertain"`: look at what changed before running it again.
 - Cancelling ends Codex and the commands it is running. A program that an approved command
   deliberately detached keeps running, as it would from a terminal.
-- As in sandboxed mode: no application tools, no detached jobs, no resume, and account tool
+- As in sandboxed mode: no application tools, no resume, and account tool
   servers, hooks and web search stay off.
 
 [`scripts/qualify-device-mode.mjs`](../scripts/qualify-device-mode.mjs) runs the real

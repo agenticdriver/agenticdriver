@@ -1,0 +1,51 @@
+{
+  "request": { "id": "0b9b8c8e-5a0f-4c39-9d5e-3f1c6f6f5a10", "after": 1 },
+  "page": {
+    "job": {
+      "id": "0b9b8c8e-5a0f-4c39-9d5e-3f1c6f6f5a10",
+      "runId": "7c0f3a52-1f39-4c1e-8f0b-6a2b9d1e4c77",
+      "provider": "my-codex",
+      "model": "gpt-6-luna",
+      "state": "running",
+      "cursor": 3,
+      "cancelRequested": false,
+      "createdAt": "2026-12-24T09:00:00.000Z",
+      "updatedAt": "2026-12-24T09:05:00.000Z"
+    },
+    "events": [
+      {
+        "type": "approval.requested",
+        "runId": "7c0f3a52-1f39-4c1e-8f0b-6a2b9d1e4c77",
+        "sequence": 2,
+        "timestamp": "2026-12-24T09:01:00.000Z",
+        "approval": {
+          "approvalId": "approval-1",
+          "runId": "7c0f3a52-1f39-4c1e-8f0b-6a2b9d1e4c77",
+          "call": {
+            "id": "call-1",
+            "name": "native_command",
+            "arguments": { "command": "ls", "cwd": "/work" }
+          },
+          "requestedAt": "2026-12-24T09:01:00.000Z",
+          "expiresAt": "2026-12-25T09:01:00.000Z",
+          "idlePolicy": "pause"
+        }
+      },
+      {
+        "type": "approval.resolved",
+        "runId": "7c0f3a52-1f39-4c1e-8f0b-6a2b9d1e4c77",
+        "sequence": 3,
+        "timestamp": "2026-12-24T09:05:00.000Z",
+        "resolution": {
+          "approvalId": "approval-1",
+          "runId": "7c0f3a52-1f39-4c1e-8f0b-6a2b9d1e4c77",
+          "callId": "call-1",
+          "outcome": "approved",
+          "decidedAt": "2026-12-24T09:05:00.000Z"
+        }
+      }
+    ],
+    "nextCursor": 3,
+    "hasMore": false
+  }
+}

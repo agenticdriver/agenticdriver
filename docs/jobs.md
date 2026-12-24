@@ -134,6 +134,63 @@ the accepted job. Neither a client timeout nor an aborted submission response
 proves the job was not accepted. Job keys and foreground `idempotencyKey` records
 are separate namespaces; nested `request.idempotencyKey` is rejected.
 
+## Sandboxed and on-device jobs — unreleased
+
+A foreground run stops when its caller disconnects. Submit it as a job when it should go on:
+the work continues, waits for approvals, and keeps its events and returned files for a caller
+that comes back, on the same connection or a new one.
+
+The host owner enables this with a limit. There is no default:
+
+```json
+{
+  "jobs": {
+    "path": "private/jobs.sqlite",
+    "retentionMs": 604800000,
+    "nativeRuns": { "maxActiveMs": 7200000 }
+  }
+}
+```
+
+`maxActiveMs` is how long such a run may work, at most seven days. Waiting for an approval does
+not count. A run that reaches it is cancelled with `JOB_TIME_LIMIT`. Without `nativeRuns` these
+jobs are refused with `JOB_REQUEST_UNSUPPORTED`.
+
+```ts
+const job = await client.submitJob({
+  key: "logo-fernhill-1",
+  request: {
+    provider: "my-codex",
+    model: "gpt-6-luna",
+    mode: "sandboxed",
+    input: "Read this brand brief and make a logo as logo.svg: …",
+    approvals: {
+      mode: "interactive",
+      idlePolicy: "pause",
+      expiresAfterMs: 24 * 60 * 60 * 1000,
+    },
+  },
+});
+```
+
+- **The grants are those of a foreground run**: `workspaces`, `profiles`, the three `native_*`
+  names in `approveTools`, and `deviceAccess` for `mode: "device"`. They are checked again before
+  the run starts and while it works, so withdrawing one ends it. Reading an on-device job needs
+  `deviceAccess` too. Paired connections and application authentication never have it.
+- **`approvals.expiresAfterMs` is required** with interactive approvals. A waiting run keeps one
+  worker and one of its account's [places](scheduling.md). When the time is up the
+  request is declined and the agent goes on without it.
+- **An approval is open** while the job is `running` and no `approval.resolved` with its
+  `approvalId` follows in the events. Send the decision with the exact call, as for a
+  foreground run ([approvals](approvals.md)). `APPROVAL_NOT_FOUND` means that it is no longer
+  open: read the events again, and never decide from an old page.
+- **Files come back in the last event**, `run.completed`, within the
+  [usual limits](native-tools.md#files-that-come-back). A private folder is deleted when the run
+  ends, so a file that did not fit is only named in `omittedArtifacts`.
+- **A host restart ends the run** as `interrupted`, and an open approval with it. An on-device run
+  may already have changed the computer; inspect it first.
+- The whole event log of one job counts toward `maxJobBytes`. A run that fills it is interrupted.
+
 ## Recovery and effects
 
 | State                              | Recovery behavior                                                                                                               |
@@ -168,13 +225,11 @@ same subject with sufficient read/cancel and resource grants can inspect/cancel
 the old job. Host tool code must enforce current application authorization when
 accessing canonical data.
 
-The first job contract supports stateless history, host-registered tools and
-host approval callbacks. It rejects process-local conversation sessions,
-interactive approval tickets, application executor tickets and
-[sandboxed](native-tools.md#sandboxed-mode-unreleased) or
-[on-device](native-tools.md#on-device-mode-codex-unreleased) runs. Use foreground
-runs for those interactions and keep durable application checkpoints outside
-the driver. Do not turn historical invocation events into fresh tool calls.
+The job contract supports stateless history, host-registered tools and host approval
+callbacks. It rejects process-local conversation sessions, interactive approval of host
+tools and application executor tickets. Use foreground runs for those interactions and
+keep durable application checkpoints outside the driver. Do not turn historical
+invocation events into fresh tool calls.
 
 RAG and authorized references are accepted and resolved at execution time.
 Evidence-bearing events are exposed only after successful completion provides
@@ -186,7 +241,8 @@ application; the SDK has no external permission resolver for inline copies.
 
 ## Retention, leases and scheduling
 
-No default job deadline or inactivity timeout exists. An explicit
+No default job deadline or inactivity timeout exists. Sandboxed and on-device jobs have the
+host owner's `maxActiveMs`. An explicit
 `request.idleTimeoutMs` measures model/tool/context inactivity only after dispatch.
 Queue waiting, polling and lease renewal do not reset it. `leaseMs` measures
 worker ownership and crash detection, not run duration; normal renewal can

@@ -4,6 +4,11 @@ import { JobOperationSchema } from "./job-types.js";
 import { SessionOperationSchema } from "./session-types.js";
 import { ApplicationToolGrantSchema } from "./tool-types.js";
 import { RetrievalIdSchema } from "./retrieval-types.js";
+import {
+  NATIVE_PERMISSION_TOOLS,
+  type DeviceAccess,
+} from "./approval-types.js";
+import type { RunRequest } from "./types.js";
 
 const names = z.array(z.string().min(1).max(256)).max(256);
 const grant = {
@@ -42,6 +47,21 @@ export const AccessPolicySchema = z
     profiles: names.default([]),
   })
   .refine(uniqueApplicationTools);
+/**
+ * Whether a caller may start a run in this mode. It must be able to decide every native
+ * request the run can raise. Workspace and profile grants are matched by their owners.
+ */
+export function grantsMode(
+  mode: RunRequest["mode"],
+  caller: { approveTools: readonly string[]; deviceAccess?: DeviceAccess },
+): boolean {
+  if (mode === "device" && !caller.deviceAccess) return false;
+  return (
+    (mode !== "sandboxed" &&
+      !(mode === "device" && caller.deviceAccess === "ask")) ||
+    NATIVE_PERMISSION_TOOLS.every((name) => caller.approveTools.includes(name))
+  );
+}
 export type AccessPolicy = z.input<typeof AccessPolicySchema>;
 export interface AuthenticatedPrincipal extends AccessPolicy {
   /** Opaque authorization reference, never a bearer or provider credential. */

@@ -404,6 +404,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 15 On-device mode — [slice](slices/15-device-mode.md) (Codex only; config, grant, relay, protocol, clients and panel label landed; real check passed: [findings](../../docs/validation/provider-harness-15-2026-12-22.md); running without asking not exercised for real)
 - [x] 16 Setup profiles: shared skills and rules — [slice](slices/16-setup-profiles.md) (hashstack's format 1, both vendors, protocol, clients and panel landed; Codex no longer sees the account's own skills; real check passed, and a logo skill gave no reliable gain: [findings](../../docs/validation/provider-harness-16-2026-12-22.md); two different accounts not exercised)
 - [x] 17 One sandbox for every agent — [slice](slices/17-one-sandbox.md) (commands in a second sandbox, sign-in covered while the agent works; real checks passed on the oldest and newest supported versions: [findings](../../docs/validation/provider-harness-17-2026-12-22.md); a Codex access that runs out by itself not seen)
+- [x] 18 Runs that outlive the connection — [slice](slices/18-background-runs.md) (real runs passed on Codex and Claude Code: [findings](../../docs/validation/provider-harness-18-2026-12-24.md))
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
 
 ## Slice graph
@@ -499,7 +500,7 @@ Rationale, rejected alternatives and the T3 Code research are in [choices.md](ch
 - No usage or quota polling (Usagestat).
 - No sandboxed run without the OS sandbox: a host that cannot build it refuses the run.
 - Sandboxed mode and application tools are mutually exclusive per run in this ladder;
-  sandboxed runs are not eligible for detached jobs.
+  both opt-in modes can be detached jobs (18).
 - No runtime `npx`/`uvx` fetching. Only the private managed copies from slice 12 are
   installed or upgraded, never a machine-installed CLI.
 - Gemini CLI untouched except that it becomes the sole occupant of `local-cli.ts`.
@@ -527,8 +528,7 @@ Rationale, rejected alternatives and the T3 Code research are in [choices.md](ch
 
 These came from the drafts, not from the user:
 - Sandboxed mode and application tools are mutually exclusive per run.
-- Sandboxed runs cannot be detached jobs. This matters for the HashConnect remote
-  route, where long runs would want job replay after a disconnect.
+- Sandboxed runs could not be detached jobs. The user reversed this on 2026-12-24 (18).
 - ACP agents get no remote terminal sign-in and no runtime `npx`/`uvx` fetching, so
   Copilot and OpenCode sign-in is host-local.
 - "Both options" was read as restricted default plus an opt-in mode with native tools.
