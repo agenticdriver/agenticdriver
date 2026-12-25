@@ -194,6 +194,7 @@ export function claudeCode(
   };
   return {
     usageSource: "cli-report",
+    accountProfile,
     info: {
       id: options.id ?? (apiMode ? "claude-code-api" : "claude-code"),
       name: options.name ?? (apiMode ? "Claude Code API" : "Claude Code"),

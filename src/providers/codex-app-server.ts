@@ -189,6 +189,7 @@ export function codexAppServer(options: CodexProviderOptions): ProviderAdapter {
   const authFile = join(accountProfile, "auth.json");
   return {
     usageSource: "cli-report",
+    accountProfile,
     info: {
       id: options.id ?? "codex",
       name: options.name ?? "Codex CLI",

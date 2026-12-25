@@ -101,6 +101,12 @@ pub struct OmittedArtifacts {
     pub count: u64,
     pub names: Vec<String>,
 }
+/// Files a sandboxed run deleted from its folder. `names` may be shorter than `count`.
+#[derive(Debug, Deserialize)]
+pub struct RemovedFiles {
+    pub count: u64,
+    pub names: Vec<String>,
+}
 /// What a setup profile made available to a sandboxed run.
 #[derive(Debug, Deserialize)]
 pub struct UsedSetupProfile {
@@ -245,7 +251,7 @@ fn artifact_media(value: Option<&Value>) -> bool {
                     })
             })
 }
-fn omitted_valid(value: &Value) -> bool {
+fn names_valid(value: &Value, limit: usize) -> bool {
     value
         .get("count")
         .and_then(Value::as_u64)
@@ -254,15 +260,26 @@ fn omitted_valid(value: &Value) -> bool {
             .get("names")
             .and_then(Value::as_array)
             .is_some_and(|names| {
-                names.len() <= 20 && names.iter().all(|name| artifact_name(Some(name)))
+                names.len() <= limit && names.iter().all(|name| artifact_name(Some(name)))
             })
 }
 pub(crate) fn optional_omitted<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<OmittedArtifacts>, D::Error> {
     let value = Value::deserialize(d)?;
-    if !omitted_valid(&value) {
+    if !names_valid(&value, 20) {
         return Err(serde::de::Error::custom("Invalid omitted artifacts"));
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+pub(crate) fn optional_removed<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<RemovedFiles>, D::Error> {
+    let value = Value::deserialize(d)?;
+    if !names_valid(&value, 200) {
+        return Err(serde::de::Error::custom("Invalid removed files"));
     }
     serde_json::from_value(value)
         .map(Some)
@@ -405,6 +422,7 @@ mod tests {
         );
         request.mode = Some(RunMode::Sandboxed);
         request.workspace = Some("brand-brief".into());
+        request.workspace_copy = true;
         request.profile = Some("brand-setup".into());
         assert_eq!(serde_json::to_value(request).unwrap(), fixture["request"]);
 
@@ -414,6 +432,7 @@ mod tests {
         assert_eq!(artifacts[0].encoding, None);
         assert_eq!(artifacts[1].encoding.as_deref(), Some("base64"));
         assert_eq!(result.omitted_artifacts.unwrap().count, 2);
+        assert_eq!(result.removed_files.unwrap().names, ["logo/draft.svg"]);
         let profile = result.profile.unwrap();
         assert_eq!(
             (profile.version.as_str(), profile.rules),
@@ -429,9 +448,11 @@ mod tests {
             assert!(parse(&value).is_err(), "{change}");
         }
         for omitted in fixture["invalidOmitted"].as_array().unwrap() {
-            let mut value = fixture["result"].clone();
-            value["omittedArtifacts"] = omitted.clone();
-            assert!(parse(&value).is_err(), "{omitted}");
+            for field in ["omittedArtifacts", "removedFiles"] {
+                let mut value = fixture["result"].clone();
+                value[field] = omitted.clone();
+                assert!(parse(&value).is_err(), "{field} {omitted}");
+            }
         }
         for change in fixture["invalidProfiles"].as_array().unwrap() {
             let mut value = fixture["result"].clone();

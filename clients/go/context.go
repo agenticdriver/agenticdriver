@@ -70,6 +70,12 @@ type OmittedArtifacts struct {
 	Names []string `json:"names"`
 }
 
+// RemovedFiles counts files a sandboxed run deleted from its folder. Names may be shorter.
+type RemovedFiles struct {
+	Count int      `json:"count"`
+	Names []string `json:"names"`
+}
+
 // UsedSetupProfile is what a setup profile made available to a sandboxed run. Rules is the
 // rules file that was loaded, or nil when the profile has none for this agent.
 type UsedSetupProfile struct {
@@ -105,10 +111,10 @@ func artifactName(data []byte) bool {
 	}
 	return true
 }
-func omittedValid(raw json.RawMessage) bool {
+func namesValid(raw json.RawMessage, limit int) bool {
 	value, ok := object(raw)
 	var names []json.RawMessage
-	if !ok || !numberValue(value["count"], true, true) || json.Unmarshal(value["names"], &names) != nil || names == nil || len(names) > 20 {
+	if !ok || !numberValue(value["count"], true, true) || json.Unmarshal(value["names"], &names) != nil || names == nil || len(names) > limit {
 		return false
 	}
 	for _, name := range names {
@@ -248,7 +254,10 @@ func contextResultValid(value wireObject) bool {
 			ids[id] = true
 		}
 	}
-	if raw, present := value["omittedArtifacts"]; present && !omittedValid(raw) {
+	if raw, present := value["omittedArtifacts"]; present && !namesValid(raw, 20) {
+		return false
+	}
+	if raw, present := value["removedFiles"]; present && !namesValid(raw, 200) {
 		return false
 	}
 	if raw, present := value["profile"]; present && !profileValid(raw) {

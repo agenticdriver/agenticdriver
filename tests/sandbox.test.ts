@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  access,
   chmod,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
+  readlink,
   realpath,
   rename,
+  rm,
   stat,
   symlink,
   utimes,
@@ -30,6 +33,7 @@ import {
   changedFiles,
   commandArguments,
   connectProxy,
+  copyFolder,
   folderState,
   openSandbox,
   removeFolder,
@@ -583,6 +587,106 @@ test("created and changed regular files come back; links and the rest do not", a
     ],
   );
   assert.equal(omitted, undefined);
+});
+
+const linux = { skip: process.platform !== "linux" && "Linux only" };
+test(
+  "a copy holds the folder's files and nothing from outside",
+  linux,
+  async (t) => {
+    const { root, outside } = await folders(t);
+    await writeFile(join(outside, "key"), "private");
+    await mkdir(join(root, "site/empty"), { recursive: true });
+    await writeFile(join(root, "site/page.md"), "Open Tuesday");
+    const saved = new Date("2026-01-02");
+    await utimes(join(root, "site/page.md"), saved, saved);
+    await writeFile(join(root, "build.sh"), "#!/bin/sh\n", { mode: 0o755 });
+    await symlink(join(outside, "key"), join(root, "key"));
+    await symlink("site", join(root, "docs"));
+    execFileSync("mkfifo", [join(root, "pipe")]);
+    const { signal } = new AbortController();
+    const copy = await copyFolder(root, signal);
+    t.after(() => removeFolder(copy));
+
+    assert.deepEqual((await readdir(copy)).sort(), [
+      "build.sh",
+      "docs",
+      "key",
+      "site",
+    ]);
+    assert.deepEqual((await readdir(join(copy, "site"))).sort(), [
+      "empty",
+      "page.md",
+    ]);
+    assert.equal(await readlink(join(copy, "key")), join(outside, "key"));
+    assert.equal(await readlink(join(copy, "docs")), "site");
+    assert.equal(
+      (await stat(join(copy, "site/page.md"))).mtime.getTime(),
+      new Date("2026-01-02").getTime(),
+    );
+    assert.equal((await stat(join(copy, "build.sh"))).mode & 0o700, 0o700);
+
+    const before = await folderState(copy);
+    await writeFile(join(copy, "site/page.md"), "Open Sunday");
+    await rm(join(copy, "build.sh"));
+    const { artifacts, removed } = await changedFiles(copy, before);
+    assert.deepEqual(
+      artifacts.map(({ name, content }) => [name, content]),
+      [["site/page.md", "Open Sunday"]],
+    );
+    assert.deepEqual(removed, { count: 1, names: ["build.sh"] });
+    assert.equal(
+      await readFile(join(root, "site/page.md"), "utf8"),
+      "Open Tuesday",
+    );
+    await access(join(root, "build.sh"));
+  },
+);
+
+test("build output does not push out an edit", async (t) => {
+  const { root } = await folders(t);
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "src/page.md"), "Open Tuesday");
+  const before = await folderState(root);
+  await mkdir(join(root, "build"));
+  for (let i = 0; i < 40; i++)
+    await writeFile(join(root, `build/${i}.js`), "built");
+  await writeFile(join(root, "src/page.md"), "Open Sunday");
+  const { artifacts, omitted } = await changedFiles(root, before);
+  assert.equal(artifacts.at(-1)?.name, "src/page.md");
+  assert.equal(artifacts.length, 32);
+  assert.equal(omitted?.count, 9);
+});
+
+test("a copy that cannot be made leaves nothing behind", linux, async (t) => {
+  const { base, root } = await folders(t);
+  await writeFile(join(root, "page.md"), "Open Tuesday");
+  const parent = join(base, "temporary");
+  await mkdir(parent);
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = parent;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+  });
+  const { signal } = new AbortController();
+  await assert.rejects(copyFolder(root, signal, 5), {
+    code: "WORKSPACE_UNAVAILABLE",
+    message: "The folder is too large to copy.",
+  });
+  await assert.rejects(copyFolder(root, AbortSignal.abort()), {
+    name: "AbortError",
+  });
+  // The copy would be inside the folder.
+  await assert.rejects(copyFolder(await realpath(base), signal), {
+    code: "WORKSPACE_UNAVAILABLE",
+    message: /temporary directory/,
+  });
+  await chmod(join(root, "page.md"), 0);
+  await assert.rejects(copyFolder(root, signal), {
+    code: "WORKSPACE_UNAVAILABLE",
+  });
+  assert.deepEqual(await readdir(parent), []);
 });
 
 test("files past the limits are reported, not returned and not fatal", async (t) => {

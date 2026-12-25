@@ -5,6 +5,7 @@
     "input": "Read brief.md and make a logo as logo.svg and logo.png.",
     "mode": "sandboxed",
     "workspace": "brand-brief",
+    "workspaceCopy": true,
     "profile": "brand-setup"
   },
   "result": {
@@ -37,6 +38,7 @@
       }
     ],
     "omittedArtifacts": { "count": 2, "names": ["logo/print.pdf"] },
+    "removedFiles": { "count": 1, "names": ["logo/draft.svg"] },
     "profile": {
       "id": "brand-setup",
       "name": "Brand setup",

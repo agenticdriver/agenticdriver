@@ -126,7 +126,9 @@ folder in memory, at most 32 files and 1.4 MB as sent for each conversation, on 
 cover everything in the folder, not each turn's changes, and files are kept in the order of
 their names. The next agent is told which files did not fit; `result.omittedArtifacts` does not
 name a file that the turn left unchanged. Applications should save the files they want to keep. Deleting or losing the conversation removes them. A run with a
-granted folder finds its files there and changes nothing about the kept ones.
+granted folder finds its files there and changes nothing about the kept ones. A run on a
+[copy](native-tools.md#work-on-a-copy) starts from the real folder again, with only the
+changes the application saved there.
 
 ## Retention, bounds and recovery
 

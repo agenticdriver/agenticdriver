@@ -4002,6 +4002,7 @@
                 "type": "string",
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
               },
+              "workspaceCopy": { "type": "boolean" },
               "profile": {
                 "type": "string",
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
@@ -6572,6 +6573,7 @@
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
           },
+          "workspaceCopy": { "type": "boolean" },
           "profile": {
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
@@ -6846,6 +6848,29 @@
         "required": ["count", "names"],
         "additionalProperties": false
       },
+      "RemovedFiles": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "names": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!.{513})(?!\\.{1,2}(?:\\/|$))[^/\\\\\\u0000-\\u001f]+(?:\\/(?!\\.{1,2}(?:\\/|$))[^/\\\\\\u0000-\\u001f]+)*$"
+            }
+          }
+        },
+        "required": ["count", "names"],
+        "additionalProperties": false
+      },
       "ProtocolInfo": {
         "type": "object",
         "required": ["protocol", "version", "supportedVersions", "features"],
@@ -6922,6 +6947,7 @@
           "omittedArtifacts": {
             "$ref": "#/components/schemas/OmittedArtifacts"
           },
+          "removedFiles": { "$ref": "#/components/schemas/RemovedFiles" },
           "profile": { "$ref": "#/components/schemas/UsedSetupProfile" },
           "retrieval": { "$ref": "#/components/schemas/RetrievalResult" },
           "usage": { "$ref": "#/components/schemas/Usage" },

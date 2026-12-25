@@ -51,9 +51,9 @@ def _artifact_name(value):
     return (_string(value, 512, False) and re.search(r"[\\\x00-\x1f]", value) is None
             and all(part not in ("", ".", "..") for part in value.split("/")))
 
-def _omitted(value):
+def _names(value, limit):
     return (isinstance(value, dict) and type(value.get("count")) is int and value["count"] > 0
-            and isinstance(value.get("names"), list) and len(value["names"]) <= 20 and all(_artifact_name(name) for name in value["names"]))
+            and isinstance(value.get("names"), list) and len(value["names"]) <= limit and all(_artifact_name(name) for name in value["names"]))
 
 def _profile(value):
     return (isinstance(value, dict) and _id(value.get("id")) and all(_string(value.get(key), limit, False) for key, limit in (("name", 100), ("version", 128)))
@@ -67,7 +67,9 @@ def valid_context_result(value, timestamp):
     ids = {source["id"] for source in sources}
     if len(ids) != len(sources) or not isinstance(artifacts, list) or len(artifacts) > 33:
         return False
-    if "omittedArtifacts" in value and not _omitted(value["omittedArtifacts"]):
+    if "omittedArtifacts" in value and not _names(value["omittedArtifacts"], 20):
+        return False
+    if "removedFiles" in value and not _names(value["removedFiles"], 200):
         return False
     if "profile" in value and not _profile(value["profile"]):
         return False

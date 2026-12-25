@@ -36,6 +36,7 @@ import {
   type ContextManifest,
   type DraftArtifact,
   type OmittedArtifacts,
+  type RemovedFiles,
   type ContextMediaType,
 } from "./context-types.js";
 
@@ -81,6 +82,11 @@ export const RunRequestSchema = z
      * private folder. Device runs need it, as the folder to start in.
      */
     workspace: WorkspaceIdSchema.optional(),
+    /**
+     * Work on a private copy of `workspace`, which itself is never changed. Sandboxed runs
+     * only. The changes come back in the result; the caller decides what to keep.
+     */
+    workspaceCopy: z.boolean().optional(),
     /** A host-configured set of skills and rules, by id. Sandboxed runs only. */
     profile: SetupProfileIdSchema.optional(),
     applicationTools: z
@@ -290,6 +296,8 @@ export interface ProviderInfo {
 }
 export interface ProviderAdapter {
   readonly info: ProviderInfo;
+  /** Host-only: the folder that holds the account's sign-in. A run's folder may not touch it. */
+  readonly accountProfile?: string;
   /** Provenance of this adapter's measurements, not a claim that they are invoice totals. */
   readonly usageSource?: UsageSource;
   /** Read-only, non-generation probe. Must honor cancellation and keep credentials private. */
@@ -315,6 +323,8 @@ export interface RunResult {
   /** The requested artifact first, then the files a sandboxed run created or changed. */
   artifacts?: DraftArtifact[];
   omittedArtifacts?: OmittedArtifacts;
+  /** Files of the folder that a sandboxed run deleted. */
+  removedFiles?: RemovedFiles;
   /** The setup profile a sandboxed run used. */
   profile?: UsedSetupProfile;
   retrieval?: RetrievalResult;

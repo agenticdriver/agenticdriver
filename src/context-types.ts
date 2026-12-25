@@ -138,6 +138,14 @@ export const OmittedArtifactsSchema = z
   })
   .strict();
 export type OmittedArtifacts = z.infer<typeof OmittedArtifactsSchema>;
+export const MAX_REMOVED_NAMES = 200;
+/** Files a sandboxed run deleted from its folder. `names` may be shorter than `count`. */
+export const RemovedFilesSchema = OmittedArtifactsSchema.extend({
+  names: z
+    .array(z.string().min(1).max(512).regex(RETURNED_NAME))
+    .max(MAX_REMOVED_NAMES),
+}).strict();
+export type RemovedFiles = z.infer<typeof RemovedFilesSchema>;
 
 /** Validate relationships which JSON shape schemas alone cannot express. */
 export function validContextResult(value: {

@@ -78,3 +78,7 @@ class DraftArtifact(_DraftArtifact, total=False):
 class OmittedArtifacts(TypedDict):
     count: int
     names: list[str]
+
+class RemovedFiles(TypedDict):
+    count: int
+    names: list[str]

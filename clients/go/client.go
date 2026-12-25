@@ -49,6 +49,9 @@ type Request struct {
 	// Workspace is a host-configured folder id, never a path. It is optional for sandboxed
 	// runs and required for device runs.
 	Workspace string `json:"workspace,omitempty"`
+	// WorkspaceCopy works on a private copy of Workspace, which itself is never changed.
+	// Only for sandboxed runs; the changes come back in the result.
+	WorkspaceCopy bool `json:"workspaceCopy,omitempty"`
 	// Profile is a setup profile the host configured and granted. Only for sandboxed runs.
 	Profile              string            `json:"profile,omitempty"`
 	Retrieval            *RetrievalRequest `json:"retrieval,omitempty"`
@@ -92,6 +95,7 @@ type Result struct {
 	Sources          []ContextManifest `json:"sources,omitempty"`
 	Artifacts        []DraftArtifact   `json:"artifacts,omitempty"`
 	OmittedArtifacts *OmittedArtifacts `json:"omittedArtifacts,omitempty"`
+	RemovedFiles     *RemovedFiles     `json:"removedFiles,omitempty"`
 	Profile          *UsedSetupProfile `json:"profile,omitempty"`
 	RunID            string            `json:"runId"`
 	Provider         string            `json:"provider"`

@@ -15,7 +15,7 @@ pub mod context;
 pub use citations::validate_source_citations;
 pub use context::{
     ArtifactRequest, ContextInput, ContextManifest, ContextSource, DraftArtifact, OmittedArtifacts,
-    SourceLocation, UsedSetupProfile,
+    RemovedFiles, SourceLocation, UsedSetupProfile,
 };
 pub mod ingestion;
 pub use ingestion::{
@@ -165,6 +165,10 @@ pub struct RunRequest {
     /// A host-configured folder id, never a path. Required for `Device`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    /// Work on a private copy of `workspace`, which itself is never changed. Only for
+    /// `Sandboxed` runs; the changes come back in the result.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_copy: bool,
     /// A setup profile the host configured and granted. Only for `Sandboxed` runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
@@ -257,6 +261,8 @@ pub struct RunResult {
     pub artifacts: Option<Vec<DraftArtifact>>,
     #[serde(default, deserialize_with = "context::optional_omitted")]
     pub omitted_artifacts: Option<OmittedArtifacts>,
+    #[serde(default, deserialize_with = "context::optional_removed")]
+    pub removed_files: Option<RemovedFiles>,
     #[serde(default, deserialize_with = "context::optional_profile")]
     pub profile: Option<UsedSetupProfile>,
     pub run_id: String,

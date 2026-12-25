@@ -31,7 +31,9 @@ import {
 } from "./approval-types.js";
 import {
   changedFiles,
+  checkFolder,
   checkSandbox,
+  copyFolder,
   folderState,
   freshFolder,
   removeFolder,
@@ -586,6 +588,16 @@ export class AgenticDriver {
         "INVALID_REQUEST",
         'A workspace is the folder of a sandboxed or on-device run. Set mode: "sandboxed".',
       );
+    if (request.workspaceCopy && (mode !== "sandboxed" || !request.workspace))
+      throw new DriverError(
+        "INVALID_REQUEST",
+        'Only a sandboxed run can work on a copy. Set mode: "sandboxed" and name a workspace.',
+      );
+    if (request.workspaceCopy && !provider.accountProfile)
+      throw new DriverError(
+        "UNSUPPORTED_CAPABILITY",
+        "This provider adapter does not support work on a copy.",
+      );
     if (request.profile) {
       if (mode !== "sandboxed")
         throw new DriverError(
@@ -1094,7 +1106,7 @@ export class AgenticDriver {
     let status: UsageRecord["status"] = "cancelled";
     let toolOutcomePending = false;
     // In-folder writes happen without asking, so a run in a host folder is uncertain once
-    // it is handed to the provider. A fresh folder leaves nothing behind. This over-reports a provider that fails before starting.
+    // it is handed to the provider. A fresh folder or a copy leaves nothing behind. This over-reports a provider that fails before starting.
     let workspaceDispatched = false;
     let folder: { root: string; before: Map<string, string> } | undefined;
     let temporaryFolder: string | undefined;
@@ -1273,7 +1285,11 @@ export class AgenticDriver {
               request.profile,
               provider.info.vendor,
             );
-          const root = workspaceRoot ?? (temporaryFolder = await freshFolder());
+          if (request.workspaceCopy) {
+            await checkFolder(workspaceRoot!, provider.accountProfile!);
+            temporaryFolder = await copyFolder(workspaceRoot!, signal);
+          } else if (!workspaceRoot) temporaryFolder = await freshFolder();
+          const root = temporaryFolder ?? workspaceRoot!;
           if (!request.workspace && session?.files) {
             const { artifacts, omitted } = session.files;
             await restoreFiles(root, artifacts);
@@ -1287,14 +1303,16 @@ export class AgenticDriver {
             ]
               .filter(Boolean)
               .join(" ");
-          }
+          } else if (request.workspaceCopy && session?.messages.length)
+            earlierFiles =
+              "The current folder is a new copy of the user's folder. Changes from earlier turns of this conversation are in it only if the user kept them, so look before you build on them.";
           folder = { root, before: await folderState(root) };
         }
         const { value: turn, streamed } = yield* withProgress(
           (providerContext) => {
             session?.started();
             meter.start();
-            if (workspaceRoot) workspaceDispatched = true;
+            if (workspaceRoot && !temporaryFolder) workspaceDispatched = true;
             return provider.complete(
               {
                 model: request.model,
@@ -1429,6 +1447,7 @@ export class AgenticDriver {
               ...(resolved ? { sources: resolved.sources } : {}),
               ...(artifacts.length ? { artifacts } : {}),
               ...(files?.omitted ? { omittedArtifacts: files.omitted } : {}),
+              ...(files?.removed ? { removedFiles: files.removed } : {}),
               ...(setup ? { profile: setup.used } : {}),
               ...(retrieval ? { retrieval } : {}),
             },

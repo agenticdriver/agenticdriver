@@ -8,6 +8,7 @@ from .context import (
     ContextManifest,
     DraftArtifact,
     OmittedArtifacts,
+    RemovedFiles,
     MediaType,
 )
 from .retrieval import RetrievalRequest, RetrievalSearch, RetrievalResult
@@ -100,6 +101,9 @@ class RunRequest(_RunRequest, total=False):
     mode: Literal["restricted", "sandboxed", "device"]
     # A host-configured folder id, never a path. Optional for sandboxed, required for device.
     workspace: str
+    # Work on a private copy of workspace, which itself is never changed. Only for sandboxed
+    # runs; the changes come back in the result.
+    workspaceCopy: bool
     # A setup profile the host configured and granted. Only for sandboxed runs.
     profile: str
     tools: list[str]
@@ -145,6 +149,8 @@ class RunResult(_Result, total=False):
     sources: list[ContextManifest]
     artifacts: list[DraftArtifact]
     omittedArtifacts: OmittedArtifacts
+    # Files of the folder that a sandboxed run deleted. names may be shorter than count.
+    removedFiles: RemovedFiles
     profile: UsedSetupProfile
     retrieval: RetrievalResult
 

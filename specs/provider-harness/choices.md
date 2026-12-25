@@ -634,6 +634,17 @@ use of Claude Code's own sandbox, its version check and `socat`.
 - **Waiting for an approval needs an expiry in jobs only.** In a foreground run the open
   connection bounds the wait.
 
+## Work on a copy (slice 19)
+
+- **A real copy, not an overlay.** The agent and its commands run in two sandboxes, and two
+  overlay mounts may not share one upper folder. bubblewrap also gained overlays only recently.
+- **The changes come back as files; the host applies nothing.** Applying on the host would need
+  kept copies, a new route and a remote write into a host folder. An application on the same
+  computer can write the files itself.
+- **A flag on the request, not on the host's folder.** The agent is what is not trusted here,
+  and the application chooses how to use it. It needs no grant because it allows less.
+- **Everything is copied, ignored files too**, because builds and tests need them.
+
 ## Continue a conversation in the background (slice 20)
 
 - **The returned files are put back, instead of keeping the folder.** The limits for returned

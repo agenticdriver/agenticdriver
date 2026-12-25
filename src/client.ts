@@ -70,6 +70,7 @@ import {
   DraftArtifactSchema,
   MAX_RETURNED_FILES,
   OmittedArtifactsSchema,
+  RemovedFilesSchema,
   ContextMediaTypeSchema,
 } from "./context-types.js";
 export type * from "./context-types.js";
@@ -182,6 +183,7 @@ const resultSchema = z
       .max(MAX_RETURNED_FILES + 1)
       .optional(),
     omittedArtifacts: OmittedArtifactsSchema.optional(),
+    removedFiles: RemovedFilesSchema.optional(),
     profile: UsedSetupProfileSchema.optional(),
     retrieval: RetrievalResultSchema.optional(),
   })

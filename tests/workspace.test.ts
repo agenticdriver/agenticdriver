@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { watch } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -36,7 +37,12 @@ import { serve } from "../src/server.js";
 import { validateHostConfig } from "../src/host.js";
 import { JobService } from "../src/jobs.js";
 import { SqliteJobStore } from "../src/sqlite-job-store.js";
-import type { EventPayload, ExecutionContext, ToolCall } from "../src/types.js";
+import type {
+  EventPayload,
+  ExecutionContext,
+  RunEvent,
+  ToolCall,
+} from "../src/types.js";
 import { Workspaces, withinWorkspace } from "../src/workspace.js";
 import { sandboxMissing } from "./sandbox-host.js";
 
@@ -433,6 +439,30 @@ test("sandboxed runs fail closed before dispatch", async (t) => {
       .workspace,
     "brand",
   );
+  // A copy is of a named folder, in a sandboxed run.
+  assert.equal(
+    driver.validate({
+      ...sandboxedRequest,
+      approvals: interactive,
+      workspaceCopy: true,
+    }).workspaceCopy,
+    true,
+  );
+  for (const change of [
+    { workspace: undefined },
+    { mode: "device" as const },
+    { mode: undefined, workspace: undefined },
+  ])
+    assert.throws(
+      () =>
+        driver.validate({
+          ...sandboxedRequest,
+          approvals: interactive,
+          workspaceCopy: true,
+          ...change,
+        }),
+      { code: "INVALID_REQUEST" },
+    );
   assert.throws(
     () =>
       driver.validate({
@@ -496,6 +526,48 @@ test("sandboxed runs fail closed before dispatch", async (t) => {
     driver.run({ ...sandboxedRequest, approvals: interactive }),
     { code: "APPROVAL_STREAM_REQUIRED" },
   );
+});
+
+test("a folder that holds the account profile is never copied", async (t) => {
+  const missing = await sandboxMissing();
+  if (missing) return t.skip(missing);
+  const f = await folders();
+  const temporary = join(f.outside, "temporary");
+  await mkdir(temporary);
+  await mkdir(join(f.root, "profile"));
+  const previous = process.env.TMPDIR;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    await f.close();
+  });
+  const seen: string[] = [];
+  const watcher = watch(temporary, (_event, name) => seen.push(String(name)));
+  t.after(() => watcher.close());
+  const driver = new AgenticDriver({
+    providers: [
+      codex({
+        binary: "/nonexistent/codex",
+        accountDirectory: join(f.root, "profile"),
+      }),
+    ],
+    workspaces: [{ id: "brand", path: f.root }],
+    approvals: { interactive: true },
+  });
+  process.env.TMPDIR = temporary;
+  let last: RunEvent | undefined;
+  for await (const event of driver.stream({
+    ...sandboxedRequest,
+    approvals: interactive,
+    workspaceCopy: true,
+  }))
+    last = event;
+  await delay(50);
+  assert(last?.type === "run.failed");
+  assert.equal(last.error.code, "WORKSPACE_UNAVAILABLE");
+  assert.match(last.error.message, /account profile/);
+  assert.equal(last.error.outcome, undefined);
+  assert.deepEqual(seen, [], "Something was copied.");
 });
 
 test("native_ names are reserved for native permission requests", () => {

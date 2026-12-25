@@ -149,6 +149,42 @@ work on existing files, the host names folders and callers name only an id
 A paired connection's grant cannot name a workspace, so it can only use the fresh
 folder.
 
+### Work on a copy
+
+In a granted workspace the agent changes the real files. A tricked agent could leave
+something there that runs later, when you open or build the project. With
+`workspaceCopy: true` it works on a private copy, and **the folder itself is never changed**:
+
+```ts
+client.stream({
+  provider: "my-codex",
+  model: "gpt-6-luna",
+  mode: "sandboxed",
+  workspace: "website",
+  workspaceCopy: true,
+  input: "The library now also opens on Sunday 11:00-13:00. Update the site.",
+  approvals: { mode: "interactive", idlePolicy: "pause" },
+});
+```
+
+- **Your application decides what to keep.** New and changed files are in `result.artifacts`
+  and deleted ones in `result.removedFiles`. Show them, then write or delete the chosen ones
+  yourself. The folder may have changed since the run started, so compare before you overwrite.
+- **The copy is deleted when the run ends.** A file past the
+  [limits](#files-that-come-back) is then gone, and only named in `omittedArtifacts`. This mode
+  suits edits, not a job that makes many files: always check `omittedArtifacts` before you
+  rely on the result.
+- **It copies everything**, `.git`, ignored files and secrets such as `.env` included, up to
+  100,000 files and links and 1 GB; a larger folder is refused with `WORKSPACE_UNAVAILABLE`. A
+  link is copied as a link, so one that leads outside the folder leads nowhere.
+- The copy is in the host's temporary directory, which on many systems is memory, for as
+  long as the run lasts or waits for an approval. Set `TMPDIR` for the host to use a disk. On the same Btrfs or XFS disk as the folder, a copy takes almost
+  no space.
+- A commit the agent makes in the copy is lost with it. `.git` is never returned.
+- It needs no grant beyond the one for the workspace. A run that fails or is cancelled is not
+  `uncertain`, because nothing outside the copy changed.
+- On-device runs refuse it: nothing would keep the agent in the copy.
+
 ### What the host needs
 
 - **[bubblewrap](https://github.com/containers/bubblewrap)** (`bwrap`), and permission
@@ -228,7 +264,8 @@ with what it has in memory. The SDK never opens the file.
 **What remains:**
 
 - **The agent holds its access in memory.** Someone who takes over the agent's own program,
-  not only its commands, could use that access at the agent's two hosts.
+  not only its commands, could use that access at the agent's two hosts. The agents' file tools
+  could not read it there ([check](validation/provider-harness-19-2026-12-25.md)).
 - **The agents' own rules still apply** inside, as a second barrier. Codex gets a permission
   profile that denies its commands the account profile and the network, and the run stops if
   Codex does not report it as active. Claude Code's file tools run inside its own process;
@@ -259,9 +296,11 @@ After the agent has exited, every file it created or changed in the folder is ad
   `sha256` is over the file's bytes. `mediaType` follows the file's extension.
 - At most 32 files and 1.4 MB of encoded content (about 1 MB of images), less the length of the answer. Files that do
   not fit are left out and counted in `result.omittedArtifacts`, with up to 20 names. In
-  a granted workspace they are still in the folder; in a fresh folder they are gone.
+  a granted workspace they are still in the folder; in a fresh folder or a copy they are gone.
+- When not everything fits, edited files are returned before new ones.
 - Only regular files are returned. Symlinks are never followed, and `.git` is skipped.
-  Deleted files are not reported.
+- `result.removedFiles` counts the files that were in the workspace and no longer are, with up
+  to 200 names. A renamed file is one removed and one new.
 
 A run that fails or is cancelled returns no files.
 
@@ -337,7 +376,7 @@ declined.
 - **No resume.** If a run in a granted workspace fails or is
   cancelled after it was handed to the native agent, the error has
   `outcome: "uncertain"`: changes in the folder may already exist. A run in a fresh
-  folder leaves nothing behind. If the host restarts mid-run, the stream is lost; a run
+  folder or on a copy leaves nothing behind. If the host restarts mid-run, the stream is lost; a run
   with an `idempotencyKey` then replays as `OPERATION_UNCERTAIN`. Pending approvals are
   process-local and are never restored.
 

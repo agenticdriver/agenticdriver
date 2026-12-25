@@ -3,13 +3,17 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, existsSync, lstatSync, readlinkSync } from "node:fs";
 import {
   chmod,
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
   open,
   readdir,
+  readlink,
   realpath,
   rm,
+  symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
@@ -21,9 +25,11 @@ import { promisify } from "node:util";
 import {
   MAX_RETURNED_CONTENT,
   MAX_RETURNED_FILES,
+  MAX_REMOVED_NAMES,
   RETURNED_NAME,
   type DraftArtifact,
   type OmittedArtifacts,
+  type RemovedFiles,
 } from "./context-types.js";
 import { DriverError } from "./errors.js";
 import { LoginLock, type Cover } from "./login-lock.js";
@@ -386,17 +392,24 @@ export const contains = (parent: string, path: string) => {
     (rest !== ".." && !rest.startsWith(".." + sep) && !isAbsolute(rest))
   );
 };
-/** A folder that holds the home directory or the profile would undo the sandbox. */
-async function folderAllowed(root: string, profile: string): Promise<boolean> {
+/** A folder that holds the home directory or touches the profile would undo the sandbox. */
+export async function checkFolder(
+  root: string,
+  profile: string,
+): Promise<void> {
   const real = (path: string) => realpath(path).catch(() => path);
   const [folder, account, home] = await Promise.all(
     [root, profile, homedir()].map(real),
   );
-  return (
-    !contains(folder!, home!) &&
-    !contains(folder!, account!) &&
-    !contains(account!, folder!)
-  );
+  if (
+    contains(folder!, home!) ||
+    contains(folder!, account!) ||
+    contains(account!, folder!)
+  )
+    throw new DriverError(
+      "WORKSPACE_UNAVAILABLE",
+      "The workspace folder may not contain the home directory or the account profile, or be inside the profile.",
+    );
 }
 
 export interface Sandbox {
@@ -468,11 +481,7 @@ export async function openSandbox(
     };
   },
 ): Promise<Sandbox> {
-  if (!(await folderAllowed(input.root, input.profile)))
-    throw new DriverError(
-      "WORKSPACE_UNAVAILABLE",
-      "The workspace folder may not contain the home directory or the account profile, or be inside the profile.",
-    );
+  await checkFolder(input.root, input.profile);
   // A Unix socket path is limited to about 100 bytes.
   const base = tmpdir().length > 60 ? "/tmp" : tmpdir();
   const directory = await mkdtemp(join(base, "agenticdriver-box-"));
@@ -627,6 +636,73 @@ export async function removeFolder(path: string): Promise<void> {
 }
 
 const MAX_TRACKED = 100_000;
+const MAX_COPIED = 1024 ** 3;
+/**
+ * A private copy of the folder `root`, which is canonical. Links stay links, and what is not a
+ * file, folder or link is left out. Another run may be changing the folder, so a file counts
+ * only if it is still at the path that was listed: nothing outside can be copied.
+ */
+export async function copyFolder(
+  root: string,
+  signal: AbortSignal,
+  limit = MAX_COPIED,
+): Promise<string> {
+  const failed = (message: string) =>
+    new DriverError("WORKSPACE_UNAVAILABLE", message);
+  const copy = await freshFolder();
+  let files = 0;
+  let bytes = 0;
+  try {
+    if (contains(root, copy))
+      throw failed(
+        "The folder holds the host's temporary directory, so it cannot be copied.",
+      );
+    const pending = [""];
+    for (let at = pending.pop(); at !== undefined; at = pending.pop())
+      for (const entry of await readdir(join(root, at), {
+        withFileTypes: true,
+      })) {
+        signal.throwIfAborted();
+        const path = join(at, entry.name);
+        const [from, to] = [join(root, path), join(copy, path)];
+        if (++files > MAX_TRACKED)
+          throw failed("The folder holds too many files to copy.");
+        if (entry.isDirectory()) {
+          await mkdir(to);
+          pending.push(path);
+        } else if (entry.isSymbolicLink())
+          await symlink(await readlink(from), to);
+        else if (entry.isFile()) {
+          const file = await open(
+            from,
+            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+          );
+          try {
+            const opened = `/proc/self/fd/${file.fd}`;
+            const info = await file.stat();
+            if (!info.isFile() || (await readlink(opened)) !== from)
+              throw failed("The folder changed while it was copied.");
+            if ((bytes += info.size) > limit)
+              throw failed("The folder is too large to copy.");
+            // Shares the data until one side changes it, where the file system can.
+            await copyFile(opened, to, constants.COPYFILE_FICLONE);
+            await utimes(to, info.atime, info.mtime); // Build tools compare times.
+          } finally {
+            await file.close();
+          }
+        }
+      }
+    return copy;
+  } catch (error) {
+    await removeFolder(copy);
+    signal.throwIfAborted();
+    throw error instanceof DriverError
+      ? error
+      : failed(
+          "The folder could not be copied. A file may be unreadable, or the temporary directory full.",
+        );
+  }
+}
 /** Regular files under `root` with a stamp that any write changes. Links are not followed. */
 export async function folderState(root: string): Promise<Map<string, string>> {
   const files = new Map<string, string>();
@@ -719,19 +795,42 @@ export async function restoreFiles(
   }
 }
 
-/** The files created or changed since `before`, within the documented limits. */
+/** The files created, changed or deleted since `before`, within the documented limits. */
 export async function changedFiles(
   root: string,
   before: ReadonlyMap<string, string>,
   /** Bytes the rest of the result needs, as sent. */
   used = 0,
-): Promise<{ artifacts: DraftArtifact[]; omitted?: OmittedArtifacts }> {
+): Promise<{
+  artifacts: DraftArtifact[];
+  omitted?: OmittedArtifacts;
+  removed?: RemovedFiles;
+}> {
   const after = await folderState(root);
+  const removed = [...before.keys()].filter((name) => !after.has(name)).sort();
+  const named = (names: string[], limit: number) => ({
+    count: names.length,
+    names: names.filter((name) => RETURNED_NAME.test(name)).slice(0, limit),
+  });
   const artifacts: DraftArtifact[] = [];
   const omitted: string[] = [];
-  let budget = Math.max(0, MAX_RETURNED_CONTENT - used);
-  for (const name of [...after.keys()].sort()) {
-    if (after.get(name) === before.get(name)) continue;
+  const removedFiles = removed.length
+    ? named(removed, MAX_REMOVED_NAMES)
+    : undefined;
+  let budget = Math.max(
+    0,
+    MAX_RETURNED_CONTENT -
+      used -
+      Buffer.byteLength(JSON.stringify(removedFiles ?? "")),
+  );
+  const changed = [...after.keys()]
+    .filter((name) => after.get(name) !== before.get(name))
+    .sort();
+  // Edits take their place first: what a build made must not push them out.
+  for (const name of [
+    ...changed.filter((name) => before.has(name)),
+    ...changed.filter((name) => !before.has(name)),
+  ]) {
     const data =
       artifacts.length < MAX_RETURNED_FILES && RETURNED_NAME.test(name)
         ? await regularFile(join(root, name), budget)
@@ -755,17 +854,11 @@ export async function changedFiles(
       sourceIds: [],
     });
   }
+  const order = new Map(changed.map((name, index) => [name, index]));
+  artifacts.sort((a, b) => order.get(a.name)! - order.get(b.name)!);
   return {
     artifacts,
-    ...(omitted.length
-      ? {
-          omitted: {
-            count: omitted.length,
-            names: omitted
-              .filter((name) => RETURNED_NAME.test(name))
-              .slice(0, 20),
-          },
-        }
-      : {}),
+    ...(omitted.length ? { omitted: named(omitted, 20) } : {}),
+    ...(removedFiles ? { removed: removedFiles } : {}),
   };
 }

@@ -185,8 +185,8 @@ const job = await client.submitJob({
   foreground run ([approvals](approvals.md)). `APPROVAL_NOT_FOUND` means that it is no longer
   open: read the events again, and never decide from an old page.
 - **Files come back in the last event**, `run.completed`, within the
-  [usual limits](native-tools.md#files-that-come-back). A private folder is deleted when the run
-  ends, so a file that did not fit is only named in `omittedArtifacts`.
+  [usual limits](native-tools.md#files-that-come-back). A private folder or [copy](native-tools.md#work-on-a-copy)
+  is deleted when the run ends, so a file that did not fit is only named in `omittedArtifacts`.
 - **A host restart ends the run** as `interrupted`, and an open approval with it. An on-device run
   may already have changed the computer; inspect it first.
 - The whole event log of one job counts toward `maxJobBytes`. A run that fills it is interrupted.

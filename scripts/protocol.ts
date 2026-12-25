@@ -33,6 +33,7 @@ import {
   DraftArtifactSchema,
   MAX_RETURNED_FILES,
   OmittedArtifactsSchema,
+  RemovedFilesSchema,
   ContextMediaTypeSchema,
 } from "../src/context-types.js";
 import { UsedSetupProfileSchema } from "../src/setup-profile-types.js";
@@ -211,6 +212,9 @@ const schemas = {
   OmittedArtifacts: z.toJSONSchema(OmittedArtifactsSchema, {
     target: "draft-2020-12",
   }),
+  RemovedFiles: z.toJSONSchema(RemovedFilesSchema, {
+    target: "draft-2020-12",
+  }),
   ProtocolInfo: {
     type: "object",
     required: ["protocol", "version", "supportedVersions", "features"],
@@ -264,6 +268,7 @@ const schemas = {
         items: ref("DraftArtifact"),
       },
       omittedArtifacts: ref("OmittedArtifacts"),
+      removedFiles: ref("RemovedFiles"),
       profile: ref("UsedSetupProfile"),
       retrieval: ref("RetrievalResult"),
       usage: ref("Usage"),
