@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { extname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -701,6 +701,21 @@ async function regularFile(path: string, limit: number) {
       : undefined;
   } finally {
     await file?.close();
+  }
+}
+
+/** Puts returned files back, in an empty folder. */
+export async function restoreFiles(
+  root: string,
+  files: readonly Pick<DraftArtifact, "name" | "content" | "encoding">[],
+): Promise<void> {
+  for (const { name, content, encoding } of files) {
+    const path = join(root, name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, content, {
+      encoding: encoding ?? "utf8",
+      flag: "wx",
+    });
   }
 }
 

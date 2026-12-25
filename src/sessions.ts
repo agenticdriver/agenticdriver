@@ -13,6 +13,7 @@ import {
   type SessionOptions,
   type PortableMessage,
 } from "./session-types.js";
+import type { DraftArtifact, OmittedArtifacts } from "./context-types.js";
 import type { ProviderInfo, ProviderMessage, RunRequest } from "./types.js";
 
 export interface SessionPrincipal {
@@ -24,6 +25,12 @@ interface AccountBinding {
   hostId: string;
   accountId?: string;
 }
+/** What a sandboxed run left in its private folder, for the next one in the conversation. */
+export interface SessionFiles {
+  artifacts: DraftArtifact[];
+  /** Past the limits, so the next run does not have them. */
+  omitted?: OmittedArtifacts;
+}
 interface Record {
   info: SessionInfo;
   subject: string;
@@ -31,16 +38,24 @@ interface Record {
   history: PortableMessage[];
   instructions?: string;
   messages: ProviderMessage[];
+  files?: SessionFiles;
   timer?: ReturnType<typeof setTimeout>;
   active?: AbortController;
 }
 export interface SessionLease {
   messages: ProviderMessage[];
   instructions?: string;
+  files?: SessionFiles;
   signal: AbortSignal;
   started(): void;
   check(messages: ProviderMessage[]): void;
-  commit(messages: ProviderMessage[], input: string, text: string): SessionInfo;
+  /** Without `files` the conversation keeps those it has. */
+  commit(
+    messages: ProviderMessage[],
+    input: string,
+    text: string,
+    files?: SessionFiles,
+  ): SessionInfo;
   release(): void;
 }
 function jsonState(value: unknown): void {
@@ -176,6 +191,7 @@ export class SessionManager {
     // Active turns own separate snapshots; their cancellation releases those too.
     record.history = [];
     record.messages = [];
+    record.files = undefined;
     record.instructions = undefined;
   }
   private expireLater(record: Record) {
@@ -411,6 +427,7 @@ export class SessionManager {
     return {
       messages: structuredClone(record.messages),
       instructions: record.instructions,
+      files: record.files,
       signal: controller.signal,
       started() {
         started = true;
@@ -419,7 +436,7 @@ export class SessionManager {
         available();
         this.checkSize(record.history, messages, record.instructions);
       },
-      commit: (messages, input, text) => {
+      commit: (messages, input, text, files) => {
         available();
         this.checkBinding(record);
         const history: PortableMessage[] = [
@@ -434,6 +451,7 @@ export class SessionManager {
         ) as { history: PortableMessage[]; messages: ProviderMessage[] };
         record.history = snapshot.history;
         record.messages = snapshot.messages;
+        if (files) record.files = files;
         record.info.revision++;
         record.info.state = "ready";
         record.info.updatedAt = new Date().toISOString();

@@ -164,6 +164,13 @@ pub(crate) fn page(value: Value, input: &JobEventsRequest) -> crate::Result<JobE
                 ..Default::default()
             });
         }
+        // The page does not repeat the handle the run was given. Its result carries the next revision.
+        if let Some(session) = event.result.as_ref().and_then(|r| r.session.as_ref()) {
+            request.session = Some(crate::SessionHandle {
+                id: session.handle.id.clone(),
+                revision: session.handle.revision.saturating_sub(1),
+            });
+        }
         cursor += 1;
         if !matches!(
             event.kind.as_str(),
@@ -229,5 +236,21 @@ mod tests {
         let mut changed = fixture["page"].clone();
         changed["events"][0]["approval"]["call"]["name"] = "not a name".into();
         assert!(page(changed, &input).is_err());
+    }
+
+    #[test]
+    fn result_carries_its_session() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../protocol/fixtures/job-session.json"))
+                .unwrap();
+        let input: JobEventsRequest = serde_json::from_value(fixture["request"].clone()).unwrap();
+        let read = page(fixture["page"].clone(), &input).unwrap();
+        let session = read.events[0].result.as_ref().unwrap().session.as_ref();
+        assert_eq!(session.unwrap().handle.revision, 2);
+        for (field, value) in [("state", Value::from("running")), ("revision", 0.into())] {
+            let mut changed = fixture["page"].clone();
+            changed["events"][0]["result"]["session"][field] = value;
+            assert!(page(changed, &input).is_err());
+        }
     }
 }

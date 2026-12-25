@@ -120,7 +120,8 @@ for await (const event of client.stream({
 }
 ```
 
-By default the run works in a fresh private folder, deleted when the run ends. To
+By default the run works in a fresh private folder, deleted when the run ends. In a
+[conversation](sessions.md#files-of-sandboxed-runs) the next run gets its files back. To
 work on existing files, the host names folders and callers name only an id
 (`workspace: "brand-brief"`); a remote caller never sends a path:
 

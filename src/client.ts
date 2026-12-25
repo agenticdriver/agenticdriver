@@ -876,7 +876,12 @@ export class AgenticClient {
             event.result.runId !== job.runId ||
             event.result.provider !== job.provider ||
             event.result.model !== job.model ||
-            event.result.session !== undefined)) ||
+            // The page does not repeat the handle the run was given.
+            (event.result.session &&
+              (event.result.session.provider !== job.provider ||
+                event.result.session.model !== job.model ||
+                event.result.session.state !== "ready" ||
+                event.result.session.revision < 1)))) ||
         (event.type === "run.cancelled" && job.state !== "cancelled") ||
         (event.type === "run.failed" &&
           ((job.state !== "failed" && job.state !== "interrupted") ||

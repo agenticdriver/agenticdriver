@@ -19,8 +19,14 @@ import { AgenticDriver } from "../src/driver.js";
 import { validateHostConfig } from "../src/host.js";
 import { JobService, type JobPrincipal } from "../src/jobs.js";
 import { codex } from "../src/providers/index.js";
-import { changedFiles } from "../src/sandbox.js";
+import {
+  changedFiles,
+  freshFolder,
+  removeFolder,
+  restoreFiles,
+} from "../src/sandbox.js";
 import { serve, type ServerOptions } from "../src/server.js";
+import { SessionManager } from "../src/sessions.js";
 import { SqliteJobStore } from "../src/sqlite-job-store.js";
 import type { RunEvent } from "../src/types.js";
 
@@ -389,4 +395,205 @@ test("the client reads approvals from a job's event page", async (t) => {
     events.map((event) => event.type),
     ["approval.requested", "approval.resolved"],
   );
+});
+
+test(
+  "a job continues a conversation with the caller's grants",
+  linux,
+  async (t) => {
+    const { root, store } = await fixture(t);
+    const driver = new AgenticDriver({
+      providers: [codex({ binary: "/nonexistent/codex" })],
+      workspaces: [{ id: "website", path: root }],
+      deviceMode: { enabled: true },
+      usage: { hostId: "test-host", accounts: { codex: "test-account" } },
+      sessions: { retentionMs: 60_000 },
+    });
+    const principal = (sessions?: JobPrincipal["sessions"]): JobPrincipal => ({
+      subject: "editor",
+      providers: ["codex"],
+      workspaces: ["website"],
+      deviceAccess: "unattended",
+      jobs,
+      ...(sessions ? { sessions } : {}),
+    });
+    let current = principal(["continue"]);
+    let withdrawn = false;
+    let asked = 0;
+    const service = await JobService.open(driver, {
+      store,
+      nativeRuns,
+      pollIntervalMs: 20,
+      resolvePrincipal: () =>
+        withdrawn && asked++ ? principal(["read"]) : current,
+    });
+    const { approvals: _approvals, ...silent } = request;
+    let count = 0;
+    const submit = (
+      session: { id: string; revision: number },
+      ceiling?: JobPrincipal,
+    ) =>
+      service.submit(
+        { key: `turn-${count++}`, request: { ...silent, session } },
+        "editor",
+        ceiling,
+      );
+    const outcome = async (id: string) => {
+      let record = await store.read("editor", id);
+      while (["queued", "running"].includes(record.info.state)) {
+        await delay(20);
+        record = await store.read("editor", id);
+      }
+      const last = record.events.at(-1);
+      return [
+        record.info.state,
+        last?.type === "run.failed" && last.error.code,
+      ];
+    };
+    const create = () =>
+      driver.createSession(
+        { provider: "codex", model: "gpt-6-luna", mode: "history" },
+        { subject: "editor" },
+      ).session;
+    try {
+      const { id } = create();
+      const handle = { id, revision: 0 };
+      // An absent grant is no grant, on the credential and on the request.
+      for (const sessions of [undefined, ["read"]] as const) {
+        current = principal(sessions && [...sessions]);
+        assert.equal(await code(submit(handle)), "FORBIDDEN");
+        current = principal(["continue"]);
+        assert.equal(
+          await code(submit(handle, principal(sessions && [...sessions]))),
+          "FORBIDDEN",
+        );
+      }
+
+      withdrawn = true;
+      assert.deepEqual(await outcome((await submit(handle)).id), [
+        "failed",
+        "FORBIDDEN",
+      ]);
+      withdrawn = false;
+      assert.equal(
+        driver.readSession({ id }, { subject: "editor" }).session.state,
+        "ready",
+      );
+
+      // Refusals before anything ran are not uncertain.
+      assert.deepEqual(await outcome((await submit({ id, revision: 3 })).id), [
+        "failed",
+        "SESSION_REVISION_CONFLICT",
+      ]);
+      const unknown = {
+        id: "4f0b2c0e-3d1a-4a55-9b7e-2f1d6c8a9e01",
+        revision: 0,
+      };
+      assert.deepEqual(await outcome((await submit(unknown)).id), [
+        "failed",
+        "SESSION_NOT_FOUND",
+      ]);
+
+      // Past every gate: only the missing executable stops it, and that ends the conversation.
+      const job = await submit(handle);
+      assert.deepEqual(await outcome(job.id), ["failed", "CLI_UNAVAILABLE"]);
+      assert.deepEqual(await outcome((await submit(handle)).id), [
+        "failed",
+        "SESSION_INTERRUPTED",
+      ]);
+
+      // A finished job is readable without its conversation, but not without a grant.
+      driver.deleteSession({ id }, { subject: "editor" });
+      current = principal(["read"]);
+      const page = await service.events({ id: job.id, after: 0 }, "editor");
+      assert.equal(page.events.at(-1)?.type, "run.failed");
+      current = principal();
+      assert.equal(
+        await code(service.events({ id: job.id, after: 0 }, "editor")),
+        "FORBIDDEN",
+      );
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test("a conversation keeps the files of its last private folder", async () => {
+  const manager = new SessionManager(
+    { retentionMs: 60_000 },
+    () => ({ hostId: "test-host", accountId: "test-account" }),
+    () => ({ capabilities: { historyContinuation: true } }) as never,
+  );
+  const { session } = manager.create({
+    provider: "codex",
+    model: "gpt-6-luna",
+    mode: "history",
+  });
+  const turn = (revision: number) =>
+    manager.begin(
+      {
+        provider: "codex",
+        model: "gpt-6-luna",
+        input: "Make it blue.",
+        session: { id: session.id, revision },
+      },
+      {},
+    )!;
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 255]);
+  const folders = [await freshFolder(), await freshFolder()] as const;
+  try {
+    await mkdir(join(folders[0], "icons"));
+    await writeFile(join(folders[0], "logo.svg"), "\ufeff<svg/>");
+    await writeFile(join(folders[0], "icons/small.png"), png);
+    turn(0).commit(
+      [],
+      "Make a logo.",
+      "Done.",
+      await changedFiles(folders[0], new Map()),
+    );
+    // A turn elsewhere, such as in a granted folder, keeps them.
+    turn(1).commit([], "What is a good tagline?", "Borrow, build, bring back.");
+    const lease = turn(2);
+    await restoreFiles(folders[1], lease.files!.artifacts);
+    assert.equal(
+      await readFile(join(folders[1], "logo.svg"), "utf8"),
+      "\ufeff<svg/>",
+    );
+    assert.deepEqual(await readFile(join(folders[1], "icons/small.png")), png);
+    // An agent that removes a file has removed it from the conversation.
+    await rm(join(folders[1], "icons"), { recursive: true });
+    lease.commit(
+      [],
+      "Drop the icon.",
+      "Done.",
+      await changedFiles(folders[1], new Map()),
+    );
+    const next = turn(3);
+    assert.deepEqual(
+      next.files!.artifacts.map(({ name }) => name),
+      ["logo.svg"],
+    );
+    next.release();
+    manager.delete({ id: session.id });
+  } finally {
+    for (const folder of folders) await removeFolder(folder);
+  }
+});
+
+test("the client reads a conversation from a job's result", async (t) => {
+  const { request: input, page } = JSON.parse(
+    await readFile("protocol/fixtures/job-session.json", "utf8"),
+  );
+  t.mock.method(globalThis, "fetch", async () => Response.json(page));
+  const client = new AgenticClient({
+    url: "http://127.0.0.1:1",
+    token: "x".repeat(40),
+  });
+  const last = (await client.jobEvents(input)).events.at(-1);
+  assert.equal(
+    last?.type === "run.completed" && last.result.session?.revision,
+    2,
+  );
+  page.events[0].result.session.state = "running";
+  assert.equal(await code(client.jobEvents(input)), "INVALID_RESPONSE");
 });

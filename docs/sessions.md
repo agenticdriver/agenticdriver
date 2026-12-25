@@ -60,7 +60,8 @@ Copy only `id` and `revision` into a run's session handle. Successful results
 return session metadata with the next revision. Only one turn may run in a
 session at a time. A stale revision returns `SESSION_REVISION_CONFLICT`; an active
 turn returns `SESSION_BUSY`. Neither starts another model call. Streaming runs,
-interactive approvals and application-owned functions use the same contract.
+interactive approvals and application-owned functions use the same contract, and so do
+[detached jobs](jobs.md#continue-a-conversation).
 
 `readSession({ id })` returns metadata, instructions and portable visible history.
 It can reconcile a lost final response; it does not extend retention. Creation
@@ -114,6 +115,18 @@ model execution. For grounded conversations, applications can continue using
 the existing `history` field with freshly authorized context/retrieval on each
 stateless run. This keeps canonical revisions and source permissions in the
 application. A history export is conversation text, not source provenance.
+
+## Files of sandboxed runs
+
+A sandboxed run without a granted folder works in a private folder that is deleted afterwards.
+In a conversation the next such run gets the files back in its own new folder, so "make it
+blue" changes the logo that is there. The host keeps the regular files of the last such run's
+folder in memory, at most 32 files and 1.4 MB as sent for each conversation, on top of
+`maxRecordBytes`. It keeps no permissions, links, empty folders or `.git`. These limits
+cover everything in the folder, not each turn's changes, and files are kept in the order of
+their names. The next agent is told which files did not fit; `result.omittedArtifacts` does not
+name a file that the turn left unchanged. Applications should save the files they want to keep. Deleting or losing the conversation removes them. A run with a
+granted folder finds its files there and changes nothing about the kept ones.
 
 ## Retention, bounds and recovery
 

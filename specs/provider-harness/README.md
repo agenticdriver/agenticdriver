@@ -405,6 +405,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 16 Setup profiles: shared skills and rules — [slice](slices/16-setup-profiles.md) (hashstack's format 1, both vendors, protocol, clients and panel landed; Codex no longer sees the account's own skills; real check passed, and a logo skill gave no reliable gain: [findings](../../docs/validation/provider-harness-16-2026-12-22.md); two different accounts not exercised)
 - [x] 17 One sandbox for every agent — [slice](slices/17-one-sandbox.md) (commands in a second sandbox, sign-in covered while the agent works; real checks passed on the oldest and newest supported versions: [findings](../../docs/validation/provider-harness-17-2026-12-22.md); a Codex access that runs out by itself not seen)
 - [x] 18 Runs that outlive the connection — [slice](slices/18-background-runs.md) (real runs passed on Codex and Claude Code: [findings](../../docs/validation/provider-harness-18-2026-12-24.md))
+- [x] 20 Continue a conversation in the background — [slice](slices/20-continue-in-background.md) (real runs passed on Codex and Claude Code: [findings](../../docs/validation/provider-harness-20-2026-12-25.md))
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
 
 ## Slice graph

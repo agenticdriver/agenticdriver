@@ -1,0 +1,53 @@
+{
+  "request": {
+    "id": "0b9b8c8e-5a0f-4c39-9d5e-3f1c6f6f5a10",
+    "after": 1
+  },
+  "page": {
+    "job": {
+      "id": "0b9b8c8e-5a0f-4c39-9d5e-3f1c6f6f5a10",
+      "runId": "7c0f3a52-1f39-4c1e-8f0b-6a2b9d1e4c77",
+      "provider": "my-codex",
+      "model": "gpt-6-luna",
+      "state": "completed",
+      "cursor": 2,
+      "cancelRequested": false,
+      "createdAt": "2026-12-24T09:00:00.000Z",
+      "updatedAt": "2026-12-24T09:05:00.000Z",
+      "expiresAt": "2026-12-25T09:05:00.000Z"
+    },
+    "events": [
+      {
+        "type": "run.completed",
+        "runId": "7c0f3a52-1f39-4c1e-8f0b-6a2b9d1e4c77",
+        "sequence": 2,
+        "timestamp": "2026-12-24T09:05:00.000Z",
+        "result": {
+          "runId": "7c0f3a52-1f39-4c1e-8f0b-6a2b9d1e4c77",
+          "provider": "my-codex",
+          "model": "gpt-6-luna",
+          "session": {
+            "id": "4f0b2c0e-3d1a-4a55-9b7e-2f1d6c8a9e01",
+            "revision": 2,
+            "provider": "my-codex",
+            "model": "gpt-6-luna",
+            "mode": "history",
+            "state": "ready",
+            "createdAt": "2026-12-24T08:00:00.000Z",
+            "updatedAt": "2026-12-24T09:05:00.000Z",
+            "expiresAt": "2026-12-25T09:05:00.000Z"
+          },
+          "text": "The logo is blue now.",
+          "usage": {
+            "inputTokens": 24214,
+            "outputTokens": 657
+          },
+          "steps": 1,
+          "finishReason": "stop"
+        }
+      }
+    ],
+    "nextCursor": 2,
+    "hasMore": false
+  }
+}

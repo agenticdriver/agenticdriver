@@ -26,6 +26,7 @@ import { activeTime } from "./active-time.js";
 import { grantsMode } from "./authorization.js";
 import { DeviceAccessSchema } from "./approval-types.js";
 import type { JobStore, JobRecord } from "./job-store.js";
+import { SessionOperationSchema } from "./session-types.js";
 import type { RunRequest } from "./types.js";
 export * from "./job-types.js";
 export type * from "./job-store.js";
@@ -41,6 +42,7 @@ const principalSchema = z.object({
   workspaces: z.array(z.string()).default([]),
   profiles: z.array(z.string()).default([]),
   deviceAccess: DeviceAccessSchema.optional(),
+  sessions: z.array(SessionOperationSchema).default([]),
 });
 export type JobPrincipal = z.input<typeof principalSchema>;
 export interface JobServiceOptions extends JobWorkerOptions {
@@ -200,6 +202,9 @@ export class JobService {
         approveTools: both("approveTools"),
         workspaces: both("workspaces"),
         profiles: both("profiles"),
+        sessions: parsed.data.sessions.filter((value) =>
+          limit.data.sessions.includes(value),
+        ),
         deviceAccess: access.includes(undefined)
           ? undefined
           : access.includes("ask")
@@ -223,6 +228,9 @@ export class JobService {
       (request.workspace &&
         !principal.workspaces.includes(request.workspace)) ||
       (request.profile && !principal.profiles.includes(request.profile)) ||
+      (request.session &&
+        !principal.sessions.includes("continue") &&
+        (executes || !principal.sessions.includes("read"))) ||
       (executes
         ? !grantsMode(request.mode, principal) ||
           // The grant may have changed since the job was accepted.
@@ -233,22 +241,21 @@ export class JobService {
     )
       throw new DriverError(
         "FORBIDDEN",
-        "Current job credentials do not grant the requested provider, tools, corpus, folder or run mode.",
+        "Current job credentials do not grant the requested provider, tools, corpus, folder, conversation or run mode.",
       );
   }
   private validate(request: RunRequest) {
-    // These tickets and opaque sessions belong to a foreground host process. Persisting a
-    // dispatch event would invite an application to repeat side effects after reconnect.
+    // Application tool tickets belong to a foreground host process. Persisting a dispatch
+    // event would invite an application to repeat side effects after reconnect.
     const native = nativeRun(request);
     if (
-      request.session ||
       request.applicationTools ||
       (request.approvals && !native) ||
       request.idempotencyKey
     )
       throw new DriverError(
         "JOB_REQUEST_UNSUPPORTED",
-        "Detached jobs use their own deduplication key, stateless history and registered host tools. Process-local sessions, application executors and interactive approvals of host tools require foreground runs.",
+        "Detached jobs use their own deduplication key and registered host tools. Application executors and interactive approvals of host tools require foreground runs.",
       );
     if (native && !this.options.nativeRuns)
       throw new DriverError(
@@ -531,6 +538,8 @@ export class JobService {
   private async execute(record: JobRecord, controller: AbortController) {
     let ticket: AdmissionTicket | undefined;
     let clock: ReturnType<typeof activeTime> | undefined;
+    // The driver has the request and has not reported anything yet.
+    let handed = false;
     try {
       const principal = await this.principal(
         record.principal,
@@ -572,6 +581,7 @@ export class JobService {
             ),
           ),
         );
+      handed = true;
       for await (const event of this.driver.stream(request, {
         runId: record.info.runId,
         diagnosticQueuedAt: Date.parse(record.info.createdAt),
@@ -580,9 +590,11 @@ export class JobService {
         workspaces: current.workspaces,
         profiles: current.profiles,
         deviceAccess: current.deviceAccess,
+        sessionOperations: current.sessions,
         signal: controller.signal,
         admission: async () => {},
       })) {
+        handed = false;
         // The generator is suspended here. Commit a tool.called event before requesting
         // the next item, which is what permits the underlying tool implementation to run.
         await this.store.append(this.owner, record.info.id, event);
@@ -595,6 +607,31 @@ export class JobService {
         ["BUSY", "QUEUE_FULL"].includes(error.code)
       )
         return;
+      // The conversation refused the turn, so nothing ran and the outcome is not uncertain.
+      if (
+        handed &&
+        !controller.signal.aborted &&
+        error instanceof DriverError &&
+        error.code.startsWith("SESSION_")
+      ) {
+        const event = (sequence: number) => ({
+          runId: record.info.runId,
+          sequence,
+          timestamp: new Date().toISOString(),
+        });
+        await this.store.append(this.owner, record.info.id, {
+          ...event(1),
+          type: "run.started",
+          provider: record.request.provider,
+          model: record.request.model,
+        });
+        await this.store.append(this.owner, record.info.id, {
+          ...event(2),
+          type: "run.failed",
+          error: error.toJSON(),
+        });
+        return;
+      }
       await this.store.fail(
         this.owner,
         record.info.id,

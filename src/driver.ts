@@ -35,6 +35,7 @@ import {
   folderState,
   freshFolder,
   removeFolder,
+  restoreFiles,
 } from "./sandbox.js";
 import { SetupProfiles, type OpenedSetupProfile } from "./setup-profile.js";
 import type { SetupProfileConfig } from "./setup-profile-types.js";
@@ -1097,6 +1098,7 @@ export class AgenticDriver {
     let workspaceDispatched = false;
     let folder: { root: string; before: Map<string, string> } | undefined;
     let temporaryFolder: string | undefined;
+    let earlierFiles: string | undefined;
     let setup: OpenedSetupProfile | undefined;
     let resolved: Awaited<ReturnType<typeof resolveContext>> | undefined;
     let retrieval: RetrievalResult | undefined;
@@ -1272,6 +1274,20 @@ export class AgenticDriver {
               provider.info.vendor,
             );
           const root = workspaceRoot ?? (temporaryFolder = await freshFolder());
+          if (!request.workspace && session?.files) {
+            const { artifacts, omitted } = session.files;
+            await restoreFiles(root, artifacts);
+            earlierFiles = [
+              artifacts.length
+                ? "The current folder holds the files from the earlier turns of this conversation. Paths in earlier messages may name a folder that no longer exists."
+                : undefined,
+              omitted
+                ? `${omitted.count} files from the last turn were too large or too many to keep and are missing here: ${JSON.stringify(omitted.names)}. Say so if you need one of them.`
+                : undefined,
+            ]
+              .filter(Boolean)
+              .join(" ");
+          }
           folder = { root, before: await folderState(root) };
         }
         const { value: turn, streamed } = yield* withProgress(
@@ -1282,7 +1298,7 @@ export class AgenticDriver {
             return provider.complete(
               {
                 model: request.model,
-                instructions: [setup?.instructions, instructions]
+                instructions: [setup?.instructions, instructions, earlierFiles]
                   .filter(Boolean)
                   .join("\n\n"),
                 messages,
@@ -1392,6 +1408,10 @@ export class AgenticDriver {
             ],
             request.input,
             turn.text,
+            // Everything in the folder, not only what this turn changed.
+            folder && !request.workspace
+              ? await changedFiles(folder.root, new Map())
+              : undefined,
           );
           status = "completed";
           yield event({

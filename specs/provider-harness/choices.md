@@ -633,3 +633,14 @@ use of Claude Code's own sandbox, its version check and `socat`.
   unwatched agent needs a bound. The host owner therefore names one to turn this on.
 - **Waiting for an approval needs an expiry in jobs only.** In a foreground run the open
   connection bounds the wait.
+
+## Continue a conversation in the background (slice 20)
+
+- **The returned files are put back, instead of keeping the folder.** The limits for returned
+  files already bound them, and there is nothing to remove at shutdown. Rejected: keeping the
+  folders, which sit in memory-backed `/tmp` for the whole retention time. Cost: files past the
+  limits are lost, and the next agent is told so.
+- **The conversation is not checked at submission.** A repeated submission must return its job.
+- **Only `SESSION_*` refusals become `failed`.** Other errors after the start stay
+  `interrupted`, as in slice 18.
+- **No survival of a host restart.** It needs a stored conversation and is the user's decision.

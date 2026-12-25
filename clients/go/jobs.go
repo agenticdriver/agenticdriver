@@ -144,6 +144,10 @@ func jobPage(raw json.RawMessage, input JobEventsRequest) (JobEventPage, error) 
 		if event.Result != nil && event.Result.Retrieval != nil {
 			request.Retrieval = &RetrievalRequest{Corpus: event.Result.Retrieval.Corpus, Limit: 16, MaxContextBytes: 2000000}
 		}
+		// The page does not repeat the handle the run was given. Its result carries the next revision.
+		if event.Result != nil && event.Result.Session != nil && event.Result.Session.Revision > 0 {
+			request.Session = &SessionHandle{ID: event.Result.Session.ID, Revision: event.Result.Session.Revision - 1}
+		}
 		cursor++
 		if !knownEvent(event.Type) || event.Type == "tool.execution.requested" ||
 			!eventValid(rawEvent, event, request, cursor == 1) || int64(event.Sequence) != cursor || event.RunID != page.Job.RunID || cursor > page.Job.Cursor {

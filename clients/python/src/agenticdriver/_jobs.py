@@ -43,6 +43,10 @@ def valid_job_page(value, request):
         result = event.get("result")
         if isinstance(result, dict) and isinstance(result.get("retrieval"), dict):
             decoder.request["retrieval"] = {"corpus": result["retrieval"].get("corpus"), "limit": 16, "maxContextBytes": 2_000_000}
+        # Nor the handle the run was given. Its result carries the next revision.
+        session = result.get("session") if isinstance(result, dict) else None
+        if isinstance(session, dict) and count(session.get("revision")) and session["revision"]:
+            decoder.request["session"] = {"id": session.get("id"), "revision": session["revision"] - 1}
         try:
             decoder.accept(event)
         except DriverError:
