@@ -12,7 +12,8 @@ import {
   JobOperationSchema,
   JobSubmitSchema,
   JobWorkerOptionsSchema,
-  NativeRunLimitsSchema,
+  DEFAULT_NATIVE_RUNS,
+  NativeRunsSchema,
   type JobEventPage,
   type JobEventsRequest,
   type JobIdentity,
@@ -21,6 +22,7 @@ import {
   type JobSubmit,
   type JobWorkerOptions,
   type NativeRunLimits,
+  type NativeRuns,
 } from "./job-types.js";
 import { activeTime } from "./active-time.js";
 import { grantsMode } from "./authorization.js";
@@ -53,8 +55,8 @@ export interface JobServiceOptions extends JobWorkerOptions {
   resolvePrincipal(
     id: string,
   ): JobPrincipal | undefined | Promise<JobPrincipal | undefined>;
-  /** Accept sandboxed and on-device runs, within this limit. */
-  nativeRuns?: NativeRunLimits;
+  /** The limit for sandboxed and on-device runs, two hours by default. False refuses them. */
+  nativeRuns?: NativeRuns;
   /** Share host admission with foreground runs. Defaults to the driver's scheduler or standard caps. */
   scheduler?: FairScheduler;
   onError?(error: unknown): void;
@@ -75,6 +77,7 @@ export class JobService {
   >();
   private readonly worker: ReturnType<typeof JobWorkerOptionsSchema.parse>;
   private readonly scheduler: FairScheduler;
+  private readonly nativeRuns?: NativeRunLimits;
   private timer?: ReturnType<typeof setInterval>;
   private heartbeat?: ReturnType<typeof setInterval>;
   private pumping?: Promise<void>;
@@ -95,13 +98,17 @@ export class JobService {
       !parsed.success ||
       typeof options.resolvePrincipal !== "function" ||
       (options.nativeRuns !== undefined &&
-        !NativeRunLimitsSchema.safeParse(options.nativeRuns).success)
+        !NativeRunsSchema.safeParse(options.nativeRuns).success)
     )
       throw new DriverError(
         "INVALID_JOB_CONFIG",
         "Configure a current principal resolver and bounded worker settings.",
       );
     this.worker = parsed.data;
+    this.nativeRuns =
+      options.nativeRuns === false
+        ? undefined
+        : (options.nativeRuns ?? DEFAULT_NATIVE_RUNS);
     this.scheduler =
       options.scheduler ?? driver.scheduler ?? new FairScheduler();
   }
@@ -257,10 +264,10 @@ export class JobService {
         "JOB_REQUEST_UNSUPPORTED",
         "Detached jobs use their own deduplication key and registered host tools. Application executors and interactive approvals of host tools require foreground runs.",
       );
-    if (native && !this.options.nativeRuns)
+    if (native && !this.nativeRuns)
       throw new DriverError(
         "JOB_REQUEST_UNSUPPORTED",
-        "The host owner has not enabled sandboxed or on-device jobs. Use a foreground run.",
+        "The host owner has turned off sandboxed and on-device jobs. Use a foreground run.",
       );
     if (native && request.approvals && !request.approvals.expiresAfterMs)
       throw new DriverError(
@@ -573,7 +580,7 @@ export class JobService {
       controller.signal.throwIfAborted();
       if (!(await this.store.start(this.owner, record.info.id))) return;
       if (nativeRun(request))
-        clock = activeTime(this.options.nativeRuns!.maxActiveMs, () =>
+        clock = activeTime(this.nativeRuns!.maxActiveMs, () =>
           controller.abort(
             new DriverError(
               "JOB_TIME_LIMIT",

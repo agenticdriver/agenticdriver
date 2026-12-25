@@ -182,7 +182,7 @@ test(
 );
 
 test(
-  "native jobs are refused until the host owner sets a limit",
+  "native jobs are accepted unless the host owner refuses them",
   linux,
   async (t) => {
     const { store, driver } = await fixture(t);
@@ -194,17 +194,27 @@ test(
       deviceAccess: "ask",
       jobs,
     };
-    const service = await JobService.open(driver, {
-      store,
-      resolvePrincipal: () => principal,
-    });
-    try {
-      assert.equal(
-        await code(service.submit({ key: "a", request }, "editor")),
-        "JOB_REQUEST_UNSUPPORTED",
-      );
-    } finally {
-      await service.close();
+    // The grant is still needed: allowed by default is not access by default.
+    const { deviceAccess: _access, ...ungranted } = principal;
+    for (const [key, nativeRuns, holder, expected] of [
+      ["default", undefined, principal, "accepted"],
+      ["ungranted", undefined, ungranted, "FORBIDDEN"],
+      ["refused", false, principal, "JOB_REQUEST_UNSUPPORTED"],
+    ] as const) {
+      const service = await JobService.open(driver, {
+        store,
+        resolvePrincipal: () => holder,
+        nativeRuns,
+      });
+      try {
+        assert.equal(
+          await code(service.submit({ key, request }, "editor")),
+          expected,
+          key,
+        );
+      } finally {
+        await service.close();
+      }
     }
     await assert.rejects(
       JobService.open(driver, {
@@ -223,7 +233,13 @@ test(
       validateHostConfig(config({ nativeRuns })).jobs?.nativeRuns,
       nativeRuns,
     );
-    assert.throws(() => validateHostConfig(config({ nativeRuns: {} })));
+    assert.equal(
+      validateHostConfig(config({ nativeRuns: false })).jobs?.nativeRuns,
+      false,
+    );
+    assert.equal(validateHostConfig(config({})).jobs?.nativeRuns, undefined);
+    for (const wrong of [{}, true])
+      assert.throws(() => validateHostConfig(config({ nativeRuns: wrong })));
   },
 );
 

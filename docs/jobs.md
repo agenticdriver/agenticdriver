@@ -140,7 +140,8 @@ A foreground run stops when its caller disconnects. Submit it as a job when it s
 the work continues, waits for approvals, and keeps its events and returned files for a caller
 that comes back, on the same connection or a new one.
 
-The host owner enables this with a limit. There is no default:
+A host that has `jobs` accepts them. The application chooses, for each run, between a job and a
+run that stops with its caller. The host owner sets how long such a job may work:
 
 ```json
 {
@@ -153,8 +154,8 @@ The host owner enables this with a limit. There is no default:
 ```
 
 `maxActiveMs` is how long such a run may work, at most seven days. Waiting for an approval does
-not count. A run that reaches it is cancelled with `JOB_TIME_LIMIT`. Without `nativeRuns` these
-jobs are refused with `JOB_REQUEST_UNSUPPORTED`.
+not count. A run that reaches it is cancelled with `JOB_TIME_LIMIT`. Without `nativeRuns` the
+limit is two hours. `"nativeRuns": false` refuses these jobs with `JOB_REQUEST_UNSUPPORTED`.
 
 ```ts
 const job = await client.submitJob({

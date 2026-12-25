@@ -759,16 +759,21 @@
           "additionalProperties": false
         },
         "nativeRuns": {
-          "type": "object",
-          "properties": {
-            "maxActiveMs": {
-              "type": "integer",
-              "minimum": 1000,
-              "maximum": 604800000
-            }
-          },
-          "required": ["maxActiveMs"],
-          "additionalProperties": false
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "maxActiveMs": {
+                  "type": "integer",
+                  "minimum": 1000,
+                  "maximum": 604800000
+                }
+              },
+              "required": ["maxActiveMs"],
+              "additionalProperties": false
+            },
+            { "type": "boolean", "const": false }
+          ]
         }
       },
       "required": ["retentionMs", "path"],

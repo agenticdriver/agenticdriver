@@ -1023,7 +1023,7 @@ test("host configuration validates workspace ids and token grants", () => {
     });
 });
 
-test("sandboxed runs cannot be detached jobs", async (t) => {
+test("a host owner can refuse sandboxed jobs", async (t) => {
   if (process.platform !== "linux" || process.arch !== "x64") {
     t.skip("Codex sandboxed mode is qualified on Linux x64 only");
     return;
@@ -1044,7 +1044,7 @@ test("sandboxed runs cannot be detached jobs", async (t) => {
       approve: () => false,
       workspaces: [{ id: "brand", path: f.root }],
     }),
-    { store, resolvePrincipal: () => principal },
+    { store, resolvePrincipal: () => principal, nativeRuns: false },
   );
   try {
     await assert.rejects(

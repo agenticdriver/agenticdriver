@@ -629,8 +629,10 @@ use of Claude Code's own sandbox, its version check and `socat`.
 - **On-device runs too.** Leaving them out was the first plan, because nothing confines them.
   The user pointed out that T3 Code does the same, and an app only has this access if the host
   owner gave it (2026-12-24).
-- **A required time limit instead of a default.** The SDK has no hidden deadlines, and an
-  unwatched agent needs a bound. The host owner therefore names one to turn this on.
+- **Allowed by default, with a limit of two hours.** At first the host owner had to name a limit
+  to turn it on. The user asked why the host decides this and not the application (2026-12-25).
+  The grants already decide who may run what, so the switch protected nothing more. The bound
+  stays, because an unwatched agent needs one. Two hours is our number.
 - **Waiting for an approval needs an expiry in jobs only.** In a foreground run the open
   connection bounds the wait.
 

@@ -12,8 +12,9 @@ because a phone lost signal (user, 2026-12-24). Until now jobs refused these mod
 ## Seam
 - `run`/`stream` are unchanged: they stop when the caller disconnects. A job goes on. That is
   the caller's choice, made when it starts the work.
-- The host owner turns it on with `jobs.nativeRuns: { maxActiveMs }`. The limit is required, so
-  that an unwatched agent cannot spend without end. Time spent waiting for an approval does not
+- A host with `jobs` accepts it, and `jobs.nativeRuns: { maxActiveMs }` changes the limit of two
+  hours, so that an unwatched agent cannot spend without end. `false` refuses it. (First the host
+  owner had to turn it on; changed on 2026-12-25, see [choices](../choices.md).) Time spent waiting for an approval does not
   count. A run that reaches it is cancelled with `JOB_TIME_LIMIT`.
 - Interactive approvals in such a job need `expiresAfterMs`: a waiting run holds a worker and
   one of its account's places, so the caller must say for how long.

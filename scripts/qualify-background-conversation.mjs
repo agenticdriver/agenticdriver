@@ -1,6 +1,6 @@
 // Real check: a conversation goes on in background jobs whose callers are gone.
 // node qualify-background-conversation.mjs <url> <token file> <provider> <model> <output folder>
-// The host needs sessions, jobs.nativeRuns and interactive approvals. See docs/jobs.md.
+// The host needs sessions, jobs and interactive approvals. See docs/jobs.md.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";

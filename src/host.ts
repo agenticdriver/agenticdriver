@@ -49,7 +49,7 @@ import {
   JobOperationSchema,
   JobStoreOptionsSchema,
   JobWorkerOptionsSchema,
-  NativeRunLimitsSchema,
+  NativeRunsSchema,
 } from "./job-types.js";
 import { SqliteJobStore } from "./sqlite-job-store.js";
 import { HostProviderConfigSchema } from "./provider-config.js";
@@ -152,7 +152,7 @@ export const HostConfigSchema = z
     jobs: JobStoreOptionsSchema.extend({
       path: z.string().min(1),
       worker: JobWorkerOptionsSchema.optional(),
-      nativeRuns: NativeRunLimitsSchema.optional(),
+      nativeRuns: NativeRunsSchema.optional(),
     }).optional(),
     /** Host folders for sandboxed and device runs. A relative path is resolved from the config directory. */
     workspaces: z.array(WorkspaceConfigSchema).max(32).optional(),

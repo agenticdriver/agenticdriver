@@ -15,7 +15,7 @@ import {
   type JobStore,
   type JobHandoff,
   type JobWorkerOptions,
-  type NativeRunLimits,
+  type NativeRuns,
   type JobOperation,
   type JobSubmit,
   type JobIdentity,
@@ -95,7 +95,7 @@ export interface ServerOptions {
   /** Explicit store and current token policy; accepted work survives HTTP disconnects. */
   jobs?: JobWorkerOptions & {
     /** Accept sandboxed and on-device runs as jobs, within this limit. */
-    nativeRuns?: NativeRunLimits;
+    nativeRuns?: NativeRuns;
     store: JobStore | ((handoff?: JobHandoff) => Promise<JobStore>);
     handoff?: JobHandoff;
     onError?(error: unknown): void;
