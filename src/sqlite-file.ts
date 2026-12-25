@@ -11,7 +11,7 @@ const privateFile = (stat: { mode: number; uid: number }) =>
 export async function sqliteFile(
   path: string,
   create: boolean,
-  kind: "JOB" | "INDEX",
+  kind: "JOB" | "INDEX" | "SESSION",
 ) {
   const absolute = resolve(path),
     parent = dirname(absolute);

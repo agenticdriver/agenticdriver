@@ -18,7 +18,12 @@ import {
   connectionTarget,
 } from "@agenticdriver/sdk/client";
 import { managedHost } from "@agenticdriver/sdk/management";
-import { configuredServer, secretResolver } from "@agenticdriver/sdk/host";
+import {
+  configuredServer,
+  configuredSessionStore,
+  readHostConfig,
+  secretResolver,
+} from "@agenticdriver/sdk/host";
 import { serve } from "@agenticdriver/sdk/server";
 import {
   connectClient,
@@ -264,6 +269,7 @@ export async function desktopController(
   await lock.writeFile(String(process.pid) + "\n");
   const secrets = secretResolver(directory);
   let server,
+    sessionStore,
     host,
     localClient,
     startupError,
@@ -407,10 +413,16 @@ export async function desktopController(
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
     }
-    const candidate = await managedHost(configPath);
-    const options = await configuredServer(candidate.config(), configPath);
+    const conversations = await configuredSessionStore(
+      await readHostConfig(configPath),
+      configPath,
+    );
     let opened;
     try {
+      const candidate = await managedHost(configPath, {
+        sessionStore: conversations,
+      });
+      const options = await configuredServer(candidate.config(), configPath);
       opened = await serve(
         candidate.driver,
         withConnections(
@@ -431,12 +443,14 @@ export async function desktopController(
       const connected = new AgenticClient({ url: opened.url, token });
       await connected.management();
       server = opened;
+      sessionStore = conversations;
       host = candidate;
       localClient = connected;
       checks.delete("local");
       startupError = undefined;
     } catch (error) {
       await opened?.close();
+      conversations?.close();
       if (error?.code === "EADDRINUSE")
         fail(
           "PORT_IN_USE",
@@ -474,6 +488,8 @@ export async function desktopController(
     host = undefined;
     checks.delete("local");
     await owned.close();
+    sessionStore?.close();
+    sessionStore = undefined;
   }
   async function overview() {
     return {

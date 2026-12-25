@@ -656,4 +656,14 @@ use of Claude Code's own sandbox, its version check and `socat`.
 - **The conversation is not checked at submission.** A repeated submission must return its job.
 - **Only `SESSION_*` refusals become `failed`.** Other errors after the start stay
   `interrupted`, as in slice 18.
-- **No survival of a host restart.** It needs a stored conversation and is the user's decision.
+- **No survival of a host restart.** It needed a stored conversation; see slice 21.
+
+## Conversations that last (slice 21)
+
+- **A stopped turn moves the revision on, and the next turn is allowed.** Rejected: allowing it
+  on the old revision, because a client that repeats a lost request would then run it twice.
+- **The history says that a turn was stopped**, in the place of its answer. It needs no new field
+  in four clients, and the next agent sees it as well.
+- **A second SQLite file with an exclusive lock**, not tables in the job file. Jobs have their
+  own ownership, handoff and size rules, and a host can have conversations without jobs.
+- **The host owner names the file.** Prompts and files do not land on disk unasked, as with jobs.

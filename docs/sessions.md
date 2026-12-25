@@ -1,7 +1,8 @@
 # Explicit conversation sessions
 
 Sessions let an application continue a conversation across runs without sending
-its full history each time. Storage is opt-in, process-local and bounded. Each
+its full history each time. Storage is opt-in and bounded, in the host's memory or also in a
+[private file](#across-restarts). Each
 session belongs to an authenticated subject, provider instance, account binding
 and model. Ordinary runs remain stateless unless they select a session.
 
@@ -121,8 +122,9 @@ application. A history export is conversation text, not source provenance.
 A sandboxed run without a granted folder works in a private folder that is deleted afterwards.
 In a conversation the next such run gets the files back in its own new folder, so "make it
 blue" changes the logo that is there. The host keeps the regular files of the last such run's
-folder in memory, at most 32 files and 1.4 MB as sent for each conversation, on top of
-`maxRecordBytes`. It keeps no permissions, links, empty folders or `.git`. These limits
+folder in memory or [file](#across-restarts), at most 32 files and 1.4 MB as sent for each conversation, on
+top of `maxRecordBytes`. `maxFileBytes` limits all conversations together, 250 MB by default;
+past it, a conversation keeps no files and the next agent is told. It keeps no permissions, links, empty folders or `.git`. These limits
 cover everything in the folder, not each turn's changes, and files are kept in the order of
 their names. The next agent is told which files did not fit; `result.omittedArtifacts` does not
 name a file that the turn left unchanged. Applications should save the files they want to keep. Deleting or losing the conversation removes them. A run with a
@@ -146,16 +148,52 @@ bound; native exchanges also have a 2,048-message limit. No truncation or
 summarization happens implicitly. Full storage rejects new sessions; a context
 limit rejects growth. Applications choose any smaller history explicitly.
 
-Cancellation, disconnect or failure after model work starts marks a session
-`interrupted`. Its last successful visible history remains available, but another
-turn is refused with `SESSION_INTERRUPTED`. Reconcile application/tool effects
-before creating a replacement conversation. If work never started, the session
-returns to `ready`. SDK idempotency can replay an accepted outcome without
+Cancellation, disconnect, a time or account limit, or another failure after model work starts
+marks a session `interrupted`. In `history` mode it can go on:
+
+1. Until the agent's process has really ended, the session is `running` and a new turn gets
+   `SESSION_BUSY`. This is usually a moment.
+2. Its revision has moved on, so the old handle gives `SESSION_REVISION_CONFLICT`. Call
+   `readSession` for the new one. The lost request is never run again by itself.
+3. The history ends with that turn's text and, as its answer, "[This turn was stopped before it
+   finished. Its answer is missing, and what it changed may be incomplete or gone.]". The next
+   agent sees it too. Check the effects of tools and edits before you go on.
+
+A `native` session stays closed after such a turn and refuses with `SESSION_INTERRUPTED`: the
+provider's own state may end in an open tool call. Its last successful visible history remains
+available for a replacement. If work never started, the session returns to what it was. SDK idempotency can replay an accepted outcome without
 advancing the revision; replay still checks current session access and cannot
 recreate deleted state.
 
 Deletion removes the session and aborts its active turn. It cannot undo external
 tool effects, copies already held by an application, or independently configured
-operation logs/provider retention. Session storage stays in memory and is created
-only on request. Host restart loses all its sessions. Route related
-requests to the same host process; durable jobs/storage are separate features.
+operation logs/provider retention. Route related requests to the same host process.
+
+## Across restarts
+
+Without more, conversations live in the host's memory and a restart loses them. The host owner
+can keep them in one private SQLite file (Node 22.13 or later):
+
+```json
+{
+  "sessions": {
+    "retentionMs": 1209600000,
+    "path": "private/sessions.sqlite"
+  }
+}
+```
+
+- A turn is recorded before the provider starts and its result before it is reported. A turn that
+  was running when the host ended is `interrupted`, as above.
+- Retention goes on while the host is off. `retentionMs` is at most about 24 days.
+- The file holds texts, instructions, returned files and a `native` session's provider state,
+  unencrypted, readable only by the host's user. Deleting or expiring a conversation erases it.
+- A sandboxed agent ends with its host. An on-device agent has no sandbox to end it, so after a
+  host was killed, check that it is gone before you go on.
+- One host at a time: a second one stops with `SESSION_STORE_BUSY`. `agenticdriver serve` and the
+  desktop app open the file. In your own host, pass `configuredSessionStore(config, path)` as
+  `sessionStore` and close it after the server; without it, sessions are unavailable. The hosts in
+  `deploy/` do not open it yet.
+- A [job](jobs.md) and its conversation are saved one after the other. If the host is killed
+  between them, the job says `interrupted` while the conversation has the answer. That turn's
+  returned files are then only in the conversation: the next run has them.

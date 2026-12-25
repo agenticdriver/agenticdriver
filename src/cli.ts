@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import {
   configuredClient,
   configuredDriver,
+  configuredSessionStore,
   configuredServer,
   defaultConfigPath,
   readHostConfig,
@@ -488,7 +489,8 @@ async function main(): Promise<number> {
         port: numberArgument(values, "port") ?? config.listen.port,
       },
     });
-    const runtime = await managedHost(path);
+    const sessionStore = await configuredSessionStore(config, path);
+    const runtime = await managedHost(path, { sessionStore });
     const options = await configuredServer(config, path);
     if (handoff) options.jobs = { ...options.jobs!, handoff };
     const server = await serve(
@@ -508,7 +510,10 @@ async function main(): Promise<number> {
         closing = true;
         process.off("SIGINT", stop);
         process.off("SIGTERM", stop);
-        void server.close().then(resolve, reject);
+        void server
+          .close()
+          .finally(() => sessionStore?.close())
+          .then(resolve, reject);
       };
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);

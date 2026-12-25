@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Diagnostics } from "./diagnostics.js";
 import { SessionManager, type SessionPrincipal } from "./sessions.js";
+import type { SessionStore } from "./session-store.js";
 import type {
   SessionCreate,
   SessionIdentity,
@@ -112,6 +113,8 @@ export interface DriverOptions {
   resources?: ResourceLimits;
   resourceAdmission?: ResourceAdmission;
   sessions?: SessionOptions;
+  /** Keeps conversations across restarts. The caller opens it and closes it. */
+  sessionStore?: SessionStore;
   providers: ProviderAdapter[];
   discovery?: DiscoveryOptions;
   /** Explicitly configure a store before accepting idempotency keys. */
@@ -213,6 +216,7 @@ export class AgenticDriver {
           );
         return provider.info;
       },
+      options.sessionStore,
     );
     this.contextOptions = contextPolicy(options.context);
     this.ingestionOptions = ingestionPolicy(options.ingestion);
@@ -1091,7 +1095,13 @@ export class AgenticDriver {
     ]);
     // Cancellation must release stored state even if the consumer has paused
     // reading at a yielded event; generator finally may run much later.
-    const releaseSession = () => session?.release();
+    // The next turn must wait until the agent has really ended, which can be after this run
+    // has reported its end.
+    let answering: Promise<unknown> = Promise.resolve();
+    const releaseSession = () => {
+      session?.stop();
+      void answering.then(() => session?.release());
+    };
     signal.addEventListener("abort", releaseSession, { once: true });
     if (signal.aborted) releaseSession();
     const context: ExecutionContext = {
@@ -1290,8 +1300,9 @@ export class AgenticDriver {
             temporaryFolder = await copyFolder(workspaceRoot!, signal);
           } else if (!workspaceRoot) temporaryFolder = await freshFolder();
           const root = temporaryFolder ?? workspaceRoot!;
-          if (!request.workspace && session?.files) {
-            const { artifacts, omitted } = session.files;
+          const earlier = request.workspace ? undefined : session?.files();
+          if (earlier) {
+            const { artifacts, omitted } = earlier;
             await restoreFiles(root, artifacts);
             earlierFiles = [
               artifacts.length
@@ -1313,7 +1324,7 @@ export class AgenticDriver {
             session?.started();
             meter.start();
             if (workspaceRoot && !temporaryFolder) workspaceDispatched = true;
-            return provider.complete(
+            const answer = provider.complete(
               {
                 model: request.model,
                 instructions: [setup?.instructions, instructions, earlierFiles]
@@ -1344,6 +1355,8 @@ export class AgenticDriver {
               },
               providerContext,
             );
+            answering = Promise.allSettled([answer]);
+            return answer;
           },
           context,
           "model",
@@ -1698,7 +1711,7 @@ export class AgenticDriver {
       clearTimeout(timer);
       signal.removeEventListener("abort", releaseSession);
       controller.abort();
-      session?.release();
+      releaseSession();
       await resolved?.release();
       for (const remove of [
         setup?.close,

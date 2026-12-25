@@ -510,13 +510,18 @@ test(
         "SESSION_NOT_FOUND",
       ]);
 
-      // Past every gate: only the missing executable stops it, and that ends the conversation.
+      // Past every gate: only the missing executable stops it. The old handle then says so.
       const job = await submit(handle);
       assert.deepEqual(await outcome(job.id), ["failed", "CLI_UNAVAILABLE"]);
       assert.deepEqual(await outcome((await submit(handle)).id), [
         "failed",
-        "SESSION_INTERRUPTED",
+        "SESSION_REVISION_CONFLICT",
       ]);
+      const stopped = driver.readSession({ id }, { subject: "editor" });
+      assert.equal(stopped.session.state, "interrupted");
+      assert.equal(stopped.session.revision, 1);
+      const again = await submit({ id, revision: 1 });
+      assert.deepEqual(await outcome(again.id), ["failed", "CLI_UNAVAILABLE"]);
 
       // A finished job is readable without its conversation, but not without a grant.
       driver.deleteSession({ id }, { subject: "editor" });
@@ -570,7 +575,7 @@ test("a conversation keeps the files of its last private folder", async () => {
     // A turn elsewhere, such as in a granted folder, keeps them.
     turn(1).commit([], "What is a good tagline?", "Borrow, build, bring back.");
     const lease = turn(2);
-    await restoreFiles(folders[1], lease.files!.artifacts);
+    await restoreFiles(folders[1], lease.files()!.artifacts);
     assert.equal(
       await readFile(join(folders[1], "logo.svg"), "utf8"),
       "\ufeff<svg/>",
@@ -586,7 +591,7 @@ test("a conversation keeps the files of its last private folder", async () => {
     );
     const next = turn(3);
     assert.deepEqual(
-      next.files!.artifacts.map(({ name }) => name),
+      next.files()!.artifacts.map(({ name }) => name),
       ["logo.svg"],
     );
     next.release();

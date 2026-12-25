@@ -1006,6 +1006,7 @@ function statusFor(code: string) {
   )
     return 409;
   if (code === "SESSION_CAPACITY") return 429;
+  if (code === "SESSION_STORE_ERROR") return 503;
   if (
     [
       "SESSIONS_UNAVAILABLE",

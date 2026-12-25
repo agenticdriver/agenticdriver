@@ -418,4 +418,4 @@ requirements default to enabled. Progress/results use the same host process as
 the originating stream; these requests can resolve waiting runs at full run
 capacity. See [application-owned functions](application-tools.md).
 
-Conversation storage is opt-in through `sessions: { "retentionMs": 86400000 }`, explicit token `sessions` operation grants, and each provider's `accountId`. Storage is process-local; idle retention pauses during active turns. See [conversation sessions](sessions.md).
+Conversation storage is opt-in through `sessions: { "retentionMs": 86400000 }`, explicit token `sessions` operation grants, and each provider's `accountId`. Conversations stay in memory unless `sessions.path` names a private SQLite file; idle retention pauses during active turns. See [conversation sessions](sessions.md).

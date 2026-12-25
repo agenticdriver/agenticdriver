@@ -241,13 +241,14 @@ last event carries the next revision; `readSession` has it too.
 - Submitting needs `continue` in the token's `sessions`, checked again before dispatch and
   while the job works. Reading or cancelling the job needs `continue` or `read`.
 - The conversation is claimed when the job starts, not when it is submitted. If it is gone,
-  has moved on, is busy or was interrupted, the job fails with that `SESSION_*` code before
+  has moved on or is busy, the job fails with that `SESSION_*` code before
   anything ran. The job is `failed`, not `interrupted`.
 - Submit a follow-up after the run before it has finished; its revision does not exist earlier.
 - The finished job stays readable when the conversation has been deleted.
-- Conversations live in the host's memory. After a restart a queued job of one fails with
-  `SESSION_NOT_FOUND`. A cancelled, failed or timed-out turn leaves the conversation
-  `interrupted`: read its history and create a new one.
+- A cancelled, failed or timed-out turn leaves the conversation `interrupted` with a new revision:
+  [read it, then go on](sessions.md#retention-bounds-and-recovery).
+- Conversations survive a restart only when the host [keeps them in a file](sessions.md#across-restarts).
+  Otherwise a queued job of one fails with `SESSION_NOT_FOUND`.
 
 RAG and authorized references are accepted and resolved at execution time.
 Evidence-bearing events are exposed only after successful completion provides

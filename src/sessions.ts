@@ -13,7 +13,11 @@ import {
   type SessionOptions,
   type PortableMessage,
 } from "./session-types.js";
-import type { DraftArtifact, OmittedArtifacts } from "./context-types.js";
+import type {
+  SessionFiles,
+  SessionStore,
+  StoredSession,
+} from "./session-store.js";
 import type { ProviderInfo, ProviderMessage, RunRequest } from "./types.js";
 
 export interface SessionPrincipal {
@@ -25,28 +29,28 @@ interface AccountBinding {
   hostId: string;
   accountId?: string;
 }
-/** What a sandboxed run left in its private folder, for the next one in the conversation. */
-export interface SessionFiles {
-  artifacts: DraftArtifact[];
-  /** Past the limits, so the next run does not have them. */
-  omitted?: OmittedArtifacts;
-}
-interface Record {
-  info: SessionInfo;
-  subject: string;
-  account: AccountBinding;
-  history: PortableMessage[];
-  instructions?: string;
-  messages: ProviderMessage[];
+interface Record extends StoredSession {
+  /** Only without a store. */
   files?: SessionFiles;
   timer?: ReturnType<typeof setTimeout>;
   active?: AbortController;
 }
+const storedPart = ({
+  files: _files,
+  timer: _timer,
+  active: _active,
+  ...stored
+}: Record): StoredSession => stored;
+/** Stands in the history for the answer of a turn that did not finish. */
+const STOPPED =
+  "[This turn was stopped before it finished. Its answer is missing, and what it changed may be incomplete or gone.]";
 export interface SessionLease {
   messages: ProviderMessage[];
   instructions?: string;
-  files?: SessionFiles;
+  /** The files the next run in a private folder starts with. */
+  files(): SessionFiles | undefined;
   signal: AbortSignal;
+  /** Recorded before the provider gets the turn. */
   started(): void;
   check(messages: ProviderMessage[]): void;
   /** Without `files` the conversation keeps those it has. */
@@ -56,6 +60,9 @@ export interface SessionLease {
     text: string,
     files?: SessionFiles,
   ): SessionInfo;
+  /** Record at once that the turn did not finish. Nothing after a commit. */
+  stop(): void;
+  /** Let the next turn begin. Call it when the provider has really ended. */
   release(): void;
 }
 function jsonState(value: unknown): void {
@@ -80,7 +87,7 @@ function jsonState(value: unknown): void {
 const failure = (code: string, message: string) =>
   new DriverError(code, message);
 
-/** Explicit, process-local conversations. Provider state never leaves this manager. */
+/** Explicit conversations, in memory and, with a store, written through to it. Provider state never leaves this manager. */
 export class SessionManager {
   private readonly records = new Map<string, Record>();
   private readonly options?: SessionOptions;
@@ -91,6 +98,7 @@ export class SessionManager {
       subject: string,
     ) => AccountBinding,
     private readonly provider: (provider: string) => ProviderInfo,
+    private readonly store?: SessionStore,
   ) {
     if (options !== undefined) {
       const parsed = SessionOptionsSchema.safeParse(options);
@@ -100,7 +108,86 @@ export class SessionManager {
           "Session policy requires explicit idle retention and valid storage limits.",
         );
       this.options = parsed.data;
+      for (const stored of store?.load() ?? []) {
+        const { state, expiresAt } = stored.info;
+        if (expiresAt && Date.parse(expiresAt) <= Date.now()) {
+          store!.delete(stored.info.id);
+          continue;
+        }
+        // The host ended during this turn.
+        if (state === "running") this.write(stored, this.stopped(stored));
+        this.records.set(stored.info.id, stored);
+        this.expireLater(stored);
+      }
     }
+  }
+  /** Stored first, so that memory never says more than what lasts. */
+  private write(
+    record: Record,
+    change: Partial<StoredSession>,
+    files?: SessionFiles,
+  ) {
+    this.store?.save({ ...storedPart(record), ...change }, files);
+    Object.assign(record, change);
+    if (files && !this.store) record.files = files;
+  }
+  private idle(info: SessionInfo, change: Partial<SessionInfo>): SessionInfo {
+    const now = Math.max(Date.now(), Date.parse(info.updatedAt));
+    return {
+      ...info,
+      updatedAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + this.configured().retentionMs).toISOString(),
+      ...change,
+    };
+  }
+  /**
+   * The revision moves on, so that whoever sent the turn has to read what became of it before
+   * another one runs. A provider's own state may end in an open tool call, so it stays closed.
+   */
+  private stopped(record: StoredSession): Partial<StoredSession> {
+    if (record.info.mode === "native")
+      return {
+        input: undefined,
+        info: this.idle(record.info, { state: "interrupted" }),
+      };
+    const history: PortableMessage[] = [
+      ...record.history,
+      { role: "user", content: record.input ?? "" },
+      { role: "assistant", content: STOPPED },
+    ];
+    return {
+      input: undefined,
+      history,
+      messages: history,
+      info: this.idle(record.info, {
+        state: "interrupted",
+        revision: record.info.revision + 1,
+      }),
+    };
+  }
+  /** Keeps nothing, and says so, when all conversations together hold too much. */
+  private fitting(record: Record, files: SessionFiles) {
+    const fileBytes = Buffer.byteLength(JSON.stringify(files));
+    let total = fileBytes;
+    for (const other of this.records.values())
+      if (other !== record) total += other.fileBytes;
+    if (total <= (this.configured().maxFileBytes ?? 250_000_000))
+      return { files, fileBytes };
+    const names = files.artifacts.map(({ name }) => name);
+    return {
+      fileBytes: 0,
+      files: {
+        artifacts: [],
+        ...(names.length
+          ? {
+              omitted: {
+                count: names.length + (files.omitted?.count ?? 0),
+                names: names.slice(0, 20),
+              },
+            }
+          : {}),
+      },
+    };
   }
   get enabled() {
     return this.options !== undefined;
@@ -165,7 +252,7 @@ export class SessionManager {
       !record.active &&
       Date.parse(record.info.expiresAt!) <= Date.now()
     )
-      this.remove(record);
+      this.expire(record);
     if (
       !record ||
       !this.records.has(record.info.id) ||
@@ -180,6 +267,17 @@ export class SessionManager {
     return record;
   }
   private remove(record: Record) {
+    this.store?.delete(record.info.id);
+    this.forget(record);
+  }
+  private expire(record: Record) {
+    try {
+      this.remove(record);
+    } catch {
+      this.forget(record); // The store drops it when it is next loaded.
+    }
+  }
+  private forget(record: Record) {
     clearTimeout(record.timer);
     this.records.delete(record.info.id);
     record.active?.abort(
@@ -196,9 +294,10 @@ export class SessionManager {
   }
   private expireLater(record: Record) {
     clearTimeout(record.timer);
-    const retention = this.configured().retentionMs;
-    record.info.expiresAt = new Date(Date.now() + retention).toISOString();
-    record.timer = setTimeout(() => this.remove(record), retention);
+    record.timer = setTimeout(
+      () => this.expire(record),
+      Math.max(0, Date.parse(record.info.expiresAt!) - Date.now()),
+    );
     record.timer.unref();
   }
   private snapshot(record: Record): SessionSnapshot {
@@ -275,7 +374,7 @@ export class SessionManager {
       account = this.binding(request.provider, subject);
     for (const record of this.records.values())
       if (!record.active && Date.parse(record.info.expiresAt!) <= Date.now())
-        this.remove(record);
+        this.expire(record);
     if (this.records.size >= (options.maxEntries ?? 1000))
       throw failure(
         "SESSION_CAPACITY",
@@ -291,17 +390,22 @@ export class SessionManager {
       history,
       messages,
       instructions: request.instructions,
-      info: {
-        id: randomUUID(),
-        revision: 0,
-        provider: request.provider,
-        model: request.model,
-        mode: request.mode,
-        state: "ready",
-        createdAt: now,
-        updatedAt: now,
-      },
+      fileBytes: 0,
+      info: this.idle(
+        {
+          id: randomUUID(),
+          revision: 0,
+          provider: request.provider,
+          model: request.model,
+          mode: request.mode,
+          state: "ready",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {},
+      ),
     };
+    this.write(record, {});
     this.records.set(record.info.id, record);
     this.expireLater(record);
     return this.snapshot(record);
@@ -388,37 +492,39 @@ export class SessionManager {
         "SESSION_BUSY",
         "Another turn is already running in this conversation.",
       );
-    if (record.info.state === "interrupted")
+    if (record.info.state === "interrupted" && record.info.mode === "native")
       throw failure(
         "SESSION_INTERRUPTED",
-        "The previous turn was interrupted. Reconcile its outcome before explicitly starting a replacement conversation.",
+        "The previous turn was interrupted and the provider's own state cannot be continued. Reconcile its outcome before explicitly starting a replacement conversation.",
       );
     this.checkSize(
       [
         ...record.history,
         { role: "user", content: request.input },
-        { role: "assistant", content: "" },
+        { role: "assistant", content: STOPPED },
       ],
       [...record.messages, { role: "user", content: request.input }],
       record.instructions,
     );
     clearTimeout(record.timer);
+    const before = record.info;
+    const { expiresAt: _expiresAt, ...running } = before;
     record.active = new AbortController();
-    record.info.state = "running";
-    delete record.info.expiresAt;
+    record.info = { ...running, state: "running" };
     const controller = record.active;
+    const current = () => this.records.get(record.info.id) === record;
     let started = false,
-      settled = false;
+      settled = false,
+      released = false;
+    /** After `stop`, what the conversation is once the provider has ended. */
+    let next: Partial<StoredSession> | undefined;
     const available = () => {
       if (settled)
         throw failure(
           "SESSION_INTERRUPTED",
           "This conversation turn is already closed.",
         );
-      if (
-        controller.signal.aborted ||
-        this.records.get(record.info.id) !== record
-      )
+      if (controller.signal.aborted || !current())
         throw failure(
           "SESSION_DELETED",
           "The conversation was deleted while this turn was running.",
@@ -427,9 +533,13 @@ export class SessionManager {
     return {
       messages: structuredClone(record.messages),
       instructions: record.instructions,
-      files: record.files,
+      files: () =>
+        this.store ? this.store.files(record.info.id) : record.files,
       signal: controller.signal,
-      started() {
+      started: () => {
+        available();
+        if (started) return;
+        this.write(record, { input: request.input });
         started = true;
       },
       check: (messages) => {
@@ -449,23 +559,42 @@ export class SessionManager {
         const snapshot = JSON.parse(
           JSON.stringify({ history, messages: retained }),
         ) as { history: PortableMessage[]; messages: ProviderMessage[] };
-        record.history = snapshot.history;
-        record.messages = snapshot.messages;
-        if (files) record.files = files;
-        record.info.revision++;
-        record.info.state = "ready";
-        record.info.updatedAt = new Date().toISOString();
+        const kept = files && this.fitting(record, files);
+        this.write(
+          record,
+          {
+            ...snapshot,
+            input: undefined,
+            ...(kept ? { fileBytes: kept.fileBytes } : {}),
+            info: this.idle(record.info, {
+              state: "ready",
+              revision: record.info.revision + 1,
+            }),
+          },
+          kept?.files,
+        );
+        settled = released = true;
         record.active = undefined;
         this.expireLater(record);
-        settled = true;
         return structuredClone(record.info);
       },
-      release: () => {
-        if (settled || this.records.get(record.info.id) !== record) return;
+      stop: () => {
+        if (settled) return;
         settled = true;
+        if (!current()) return;
+        next = started ? this.stopped(record) : { info: this.idle(before, {}) };
+        try {
+          this.store?.save({ ...storedPart(record), ...next });
+        } catch {
+          // Still `running` in the store, which the next start reads as stopped.
+        }
+      },
+      release: () => {
+        if (released || !next) return;
+        released = true;
+        if (!current()) return;
+        Object.assign(record, next);
         record.active = undefined;
-        record.info.state = started ? "interrupted" : "ready";
-        record.info.updatedAt = new Date().toISOString();
         this.expireLater(record);
       },
     };

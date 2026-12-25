@@ -78,6 +78,10 @@ The application resolver must bound its own network/database calls and observe
 cancellation. In the optional integration, AuthYard management outages do not replace or bypass Better Auth's
 local authority; the qualified connector queues management events independently.
 
+Conversation and job files hold prompts, answers and returned files unencrypted, and a `native`
+conversation also the provider's own state. They are private to the host's user, as its
+credentials are. Encrypt the disk if someone else can read it.
+
 ## Endpoints, context and local files
 
 Only trusted host configuration supplies provider/vector/auth URLs, native

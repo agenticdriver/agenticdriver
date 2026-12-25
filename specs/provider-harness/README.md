@@ -407,6 +407,7 @@ Update this section before you end your pass: status, next pickup, and the check
 - [x] 18 Runs that outlive the connection — [slice](slices/18-background-runs.md) (real runs passed on Codex and Claude Code: [findings](../../docs/validation/provider-harness-18-2026-12-24.md))
 - [x] 19 Work on a copy — [slice](slices/19-work-on-a-copy.md) (real runs passed on Codex and Claude Code: [findings](../../docs/validation/provider-harness-19-2026-12-25.md); keeping changes is left to the application)
 - [x] 20 Continue a conversation in the background — [slice](slices/20-continue-in-background.md) (real runs passed on Codex and Claude Code: [findings](../../docs/validation/provider-harness-20-2026-12-25.md))
+- [x] 21 Conversations that last — [slice](slices/21-lasting-conversations.md) (real runs passed on Codex and Claude Code: [findings](../../docs/validation/provider-harness-21-2026-12-25.md))
 - [ ] 11 Installed acceptance and docs closeout — [slice](slices/11-installed-acceptance.md)
 
 ## Slice graph

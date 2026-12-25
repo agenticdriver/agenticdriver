@@ -52,6 +52,8 @@ import {
   NativeRunsSchema,
 } from "./job-types.js";
 import { SqliteJobStore } from "./sqlite-job-store.js";
+import type { SessionStore } from "./session-store.js";
+import { SqliteSessionStore } from "./sqlite-session-store.js";
 import { HostProviderConfigSchema } from "./provider-config.js";
 import { DeviceAccessSchema } from "./approval-types.js";
 import {
@@ -148,7 +150,10 @@ export const HostConfigSchema = z
       })
       .strict()
       .optional(),
-    sessions: SessionOptionsSchema.optional(),
+    sessions: SessionOptionsSchema.extend({
+      /** SQLite file that keeps conversations across restarts. Without it they stay in memory. */
+      path: z.string().min(1).optional(),
+    }).optional(),
     jobs: JobStoreOptionsSchema.extend({
       path: z.string().min(1),
       worker: JobWorkerOptionsSchema.optional(),
@@ -413,6 +418,8 @@ export type ConfiguredDriverOptions = {
   context?: DriverOptions["context"];
   retrieval?: DriverOptions["retrieval"];
   ingestion?: DriverOptions["ingestion"];
+  /** From `configuredSessionStore`. Without it, a host with `sessions.path` has no conversations. */
+  sessionStore?: DriverOptions["sessionStore"];
 };
 
 export function configuredProviders(
@@ -513,6 +520,26 @@ export function configuredProviders(
   });
 }
 
+function sessionOptions(config: HostConfig) {
+  if (!config.sessions) return undefined;
+  const { path: _path, ...options } = config.sessions;
+  return options;
+}
+/**
+ * Opens the conversation file of a host that is about to serve. Pass it to `configuredDriver` or
+ * `managedHost` as `sessionStore` and close it after the server. One host at a time can hold it.
+ */
+export async function configuredSessionStore(
+  config: HostConfig,
+  configPath: string,
+): Promise<SessionStore | undefined> {
+  return config.sessions?.path
+    ? SqliteSessionStore.open(
+        resolve(dirname(configPath), config.sessions.path),
+      )
+    : undefined;
+}
+
 export function configuredDriver(
   config: HostConfig,
   configPath: string,
@@ -561,7 +588,11 @@ export function configuredDriver(
     })),
     deviceMode: config.deviceMode,
     applicationTools: config.applicationTools,
-    sessions: config.sessions,
+    sessions:
+      config.sessions?.path && !options.sessionStore
+        ? undefined // Never in memory only when the owner asked for more.
+        : sessionOptions(config),
+    sessionStore: options.sessionStore,
     approvals: config.approvals
       ? { ...config.approvals, onAudit: options.onApprovalAudit }
       : undefined,

@@ -74,6 +74,8 @@ export const SessionOptionsSchema = z
     maxEntries: z.number().int().min(1).max(100_000).optional(),
     maxMessages: z.number().int().min(2).max(100).optional(),
     maxRecordBytes: z.number().int().min(1).max(1_000_000).optional(),
+    /** For the files of sandboxed runs, all conversations together. 250 MB by default. */
+    maxFileBytes: z.number().int().min(0).optional(),
   })
   .strict();
 export type SessionOptions = z.infer<typeof SessionOptionsSchema>;

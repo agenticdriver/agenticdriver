@@ -130,9 +130,9 @@ for await (const event of client.stream(
   if (event.type === "run.completed") third = event.result;
   if (event.type === "run.failed") console.log(event.error);
 }
-await logo(3, third);
+const lined = await logo(3, third);
 
-// A cancelled turn ends the conversation; the next job says so instead of starting.
+// After a cancelled turn the old handle is refused, and the read one goes on.
 const long = await client.submitJob({
   key: `cancelled-${Date.now()}`,
   request: run(
@@ -146,6 +146,11 @@ await follow(long.id, async (event) => {
     await client.cancelJob({ id: long.id });
   }
 }).then(({ state }) => assert.equal(state, "cancelled"));
+let stopped = await client.readSession({ id: session.id });
+for (let i = 0; i < 40 && stopped.session.state === "running"; i++) {
+  await delay(250);
+  stopped = await client.readSession({ id: session.id });
+}
 const refused = await follow(
   (
     await client.submitJob({
@@ -156,8 +161,25 @@ const refused = await follow(
 );
 assert.deepEqual(
   [refused.state, refused.event.error.code],
-  ["failed", "SESSION_INTERRUPTED"],
+  ["failed", "SESSION_REVISION_CONFLICT"],
 );
+assert.equal(stopped.session.state, "interrupted");
+assert.equal(stopped.session.revision, third.session.revision + 1);
+const last = completed(
+  await follow(
+    (
+      await client.submitJob({
+        key: `after-${Date.now()}`,
+        request: run(
+          "Forget the brand guide. Make the logo dark red instead of blue. Keep everything else exactly the same.",
+          stopped.session,
+        ),
+      })
+    ).id,
+  ),
+);
+const red = await logo(4, last);
+assert.deepEqual(shapes(red), shapes(lined), "the leaf was drawn again");
 // The finished work outlives the conversation.
 await client.deleteSession({ id: session.id });
 console.log("PASS");

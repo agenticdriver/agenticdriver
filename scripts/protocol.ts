@@ -555,7 +555,7 @@ const document = {
             operationId: `${operation}Session`,
             parameters,
             description:
-              "Explicit process-local conversation storage. Requires the originating subject, provider and separate session operation grant. Visible history can be exported; opaque provider state stays inside the host. Deletion cancels an active turn. No automatic retries or run deadline.",
+              "Explicit conversation storage, in memory or in a file of the host. Requires the originating subject, provider and separate session operation grant. Visible history can be exported; opaque provider state stays inside the host. Deletion cancels an active turn. No automatic retries or run deadline.",
             requestBody: {
               required: true,
               content: { "application/json": { schema: ref(input!) } },
